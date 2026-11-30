@@ -167,7 +167,7 @@ def test_a_copied_key_traces_to_the_task_that_wrote_it(project):
     """A record travels with a copy of the store: the copying task made none of the keys it carried over."""
     main, tasks = project
     copy = main / "data" / "ds" / "processed" / "working" / "b.zarr"
-    with writes(copy, task=tasks["human_fig_v1"]):
+    with writes(copy, task=tasks["human_fig_v1"], copy_of=main / STORE):
         shutil.copytree(main / STORE, copy)
     assert trace(copy, "obs/annot", start=main).target["task"].endswith("agent_annot_v1")
 

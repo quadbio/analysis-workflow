@@ -161,15 +161,15 @@ def test_outside_a_task_it_needs_one(tmp_path, adata, monkeypatch):
 
 def test_a_copy_keeps_each_key_with_its_writer(tmp_path, store, other):
     copy = tmp_path / "copy.zarr"
-    with writes(copy, task=other):
+    with writes(copy, task=other, copy_of=store):
         shutil.copytree(store, copy)
     assert [r["path"] for r in records(copy)] == ["analysis/topic/demo_v1"]
 
-    dated = tmp_path / "dated.zarr"
+    dated = tmp_path / "dated.zarr"  # a cleaned-up copy that also adds a key, in one write
     adata = ad.read_zarr(store)
     del adata.obsm["X_pca"]
     adata.obs["fixed"] = 1
-    with writes(dated, task=other):
+    with writes(dated, task=other, copy_of=store):
         adata.write_zarr(dated, consolidate_metadata=False)
     old, new = records(dated)
     assert old["path"] == "analysis/topic/demo_v1" and new["path"] == "analysis/topic/other_v1"
@@ -187,11 +187,47 @@ def test_a_copy_drops_the_records_of_keys_it_dropped(tmp_path, store, adata, tas
     copy = tmp_path / "dated.zarr"
     kept = ad.read_zarr(store)
     del kept.obsm["X_extra"]
-    with writes(copy, task=task):
+    with writes(copy, task=task, copy_of=store):
         kept.write_zarr(copy, consolidate_metadata=False)
     assert [r["path"] for r in records(copy)] == ["analysis/topic/demo_v1"]
     assert len(ad.read_zarr(copy).uns["provenance"]) == 1
     assert len(records(store)) == 2  # the original is untouched
+
+
+def test_a_copy_without_its_original_is_refused(tmp_path, store, other):
+    copy = tmp_path / "copy.zarr"
+    with pytest.raises(ValueError, match="it is a copy"), writes(copy, task=other):
+        shutil.copytree(store, copy)
+    assert records(copy) == [{**records(store)[0]}]  # nothing was credited to the copying task
+
+    exists = tmp_path / "exists.zarr"
+    shutil.copytree(store, exists)
+    with pytest.raises(ValueError, match="exists already"), writes(exists, task=other, copy_of=store):
+        pass
+    with (
+        pytest.raises(ValueError, match="no AnnData or SpatialData store"),
+        writes(tmp_path / "new.zarr", task=other, copy_of=tmp_path / "nothing.zarr"),
+    ):
+        pass
+
+
+def test_a_copy_gets_the_records_of_its_original(tmp_path, store, adata, other):
+    """However the object was read or rebuilt: an object without its records still gets them."""
+    rebuilt = ad.AnnData(adata.X, obs=adata.obs[["a"]], obsm={"X_pca": adata.obsm["X_pca"]})
+    copy = tmp_path / "copy.zarr"
+    with writes(copy, task=other, copy_of=store):
+        rebuilt.write_zarr(copy, consolidate_metadata=False)
+    assert [r["path"] for r in records(copy)] == ["analysis/topic/demo_v1"] and uncovered(copy) == []
+
+
+def test_a_copy_credits_no_key_of_its_original(tmp_path, store, other):
+    """A key the original holds without a record stays without one in the copy."""
+    ad.io.write_elem(zarr.open_group(str(store), mode="a")["obsm"], "X_stray", np.zeros((20, 2)))
+    assert uncovered(store) == ["obsm/X_stray"]
+    copy = tmp_path / "copy.zarr"
+    with writes(copy, task=other, copy_of=store):
+        shutil.copytree(store, copy)
+    assert uncovered(copy) == ["obsm/X_stray"] and len(records(copy)) == 1
 
 
 def test_a_key_that_is_gone_fails_the_block(store, task):
@@ -259,7 +295,7 @@ def test_spatialdata_layout(tmp_path, adata, task, other):
     assert len(through_consolidated.attrs["provenance"]) == 2
 
     copy = tmp_path / "copy.zarr"  # a copy without the second task's element drops that task's record
-    with writes(copy, task=task):
+    with writes(copy, task=task, copy_of=path):
         shutil.copytree(path, copy)
         shutil.rmtree(copy / "shapes" / "nuclei")
     assert [r["path"] for r in records(copy)] == ["analysis/topic/demo_v1"]
@@ -291,7 +327,7 @@ def test_spatialdata_reads_and_carries_the_records(tmp_path, adata, task, other)
     assert len(sd.read_zarr(path).attrs["provenance"]) == 3
 
     copy = tmp_path / "copy.zarr"
-    with writes(copy, task=other):
+    with writes(copy, task=other, copy_of=path):
         sd.read_zarr(path).write(copy)
     assert len(records(copy)) == 3 and uncovered(copy) == []
 
@@ -312,6 +348,13 @@ def test_the_cell_magic(tmp_path, adata, task):
     assert records(path)[0]["path"] == "analysis/topic/demo_v1"
 
     assert not shell.run_cell("%%writes PATH --task TASK\n1 / 0").success
+
+    shell.user_ns.update(COPY=tmp_path / "copy.zarr")
+    copied = shell.run_cell(
+        "%%writes COPY --task TASK --copy-of PATH\nadata.write_zarr(COPY, consolidate_metadata=False)"
+    )
+    assert copied.success, copied.error_in_exec
+    assert records(tmp_path / "copy.zarr") == records(path)
 
 
 def test_check_provenance(store):
