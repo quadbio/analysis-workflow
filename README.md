@@ -8,13 +8,16 @@ only. The plugin adds what only agents do: one task per session, git worktree an
 | Part | What it does |
 | --- | --- |
 | `skills/analysis-workflow/` | The agent's side: task lifecycle in a worktree, sign-off, PRs, environments, setting up repos. Loaded on demand. |
-| `skills/declare-inputs/`, `skills/trace-lineage/` | What a task consumed, written to its `inputs.yaml` from its code; and how an artifact was made, as a graph and a summary. |
+| `skills/declare-inputs/`, `skills/trace-lineage/` | What a task consumed, written to its `inputs.yaml` from its code; and how an artifact was made, as a summary. |
 | `hooks/` | Always-on core rules and the main checkout's environment at session start; guards that stop a rule being broken by accident, each of which you can lift for a session. |
 | `src/analysis_workflow/` | The Python package and its `analysis-workflow` command: task paths, writes to shared stores and their records, tracing an artifact back through the tasks that made it, layout checks; the task template. |
 
 It assumes analysis repos made from [analysis_template](https://github.com/quadbio/analysis_template)
 (pixi-managed) and code repos from the [scverse cookiecutter](https://github.com/scverse/cookiecutter-scverse)
 (uv-managed). Nothing in it is specific to a dataset, an analysis or a compute environment.
+
+To browse a repo's lineage as a graph, install the optional
+[analysis-workflow-viewer](https://github.com/quadbio/analysis-workflow-viewer); nothing here needs it.
 
 ## Use
 
