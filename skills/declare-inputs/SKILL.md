@@ -2,7 +2,7 @@
 name: declare-inputs
 description: >-
   Write down what an analysis task consumed: read its scripts and notebooks and list, in the task's `inputs.yaml`,
-  the stores with the keys it used, other tasks' files and data files. Use when a task is finished, before its PR;
+  the stores with the keys it used, other tasks' files and data files. Use before each PR that changes a task's code;
   when `analysis-workflow trace` or `check inputs` names tasks without declared inputs; or when asked to declare
   or update the inputs of one or several task directories.
 ---

@@ -24,7 +24,7 @@ from analysis_workflow.paths import (
     main_checkout,
 )
 from analysis_workflow.provenance import records, uncovered
-from analysis_workflow.trace import changed_since_declared, declared, missing_inputs, task_dirs, trace
+from analysis_workflow.trace import declared, missing_inputs, task_dirs, trace
 
 app = typer.Typer(no_args_is_help=True)
 check = typer.Typer(no_args_is_help=True)
@@ -255,23 +255,19 @@ def provenance(store: Path = typer.Argument(..., help="An AnnData or SpatialData
 def inputs(
     tasks: list[Path] = typer.Argument(None, help="Task directories; by default every task of this checkout."),
 ) -> None:
-    """Report tasks that have no `inputs.yaml`, or whose list names something that is not there or is out of date."""
+    """Report tasks that have no `inputs.yaml`, or whose list names something that is not there."""
     found = [t.resolve() for t in tasks] if tasks else task_dirs(checkout(Path.cwd()))
     undeclared = [t for t in found if declared(t) is None]
     missing = [(t, what) for t in found for what in missing_inputs(t)]
-    stale = [t for t in found if declared(t) is not None and changed_since_declared(t)]
 
-    typer.echo(f"[inputs not declared]          {len(undeclared)} found")
+    typer.echo(f"[inputs not declared]     {len(undeclared)} found")
     for task in undeclared:
         typer.echo(f"  {task}")
-    typer.echo(f"\n[declared, but not there]      {len(missing)} found")
+    typer.echo(f"\n[declared, but not there] {len(missing)} found")
     for task, what in missing:
         typer.echo(f"  {task.name}: {what}")
-    typer.echo(f"\n[code changed since declared]  {len(stale)} found")
-    for task in stale:
-        typer.echo(f"  {task}")
 
-    problems = len(undeclared) + len(missing) + len(stale)
+    problems = len(undeclared) + len(missing)
     typer.echo(f"\n{problems} item(s) for the `declare-inputs` skill." if problems else "\nClean.")
 
 
