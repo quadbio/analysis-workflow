@@ -98,8 +98,9 @@ def keys(path) -> set[str]:
 
 
 def _store_keys(path) -> set[str]:
-    """The keys of a store that can hold records (Zarr AnnData or SpatialData); empty for anything else, an
-    ``.h5ad`` included, which ``writes`` passes through without a record.
+    """The keys of a store that can hold records (Zarr AnnData or SpatialData).
+
+    Empty for anything else, an ``.h5ad`` included, which ``writes`` passes through without a record.
     """
     return keys(path) if _kind(path) else set()
 
