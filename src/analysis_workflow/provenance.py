@@ -97,6 +97,13 @@ def keys(path) -> set[str]:
     return found
 
 
+def _store_keys(path) -> set[str]:
+    """The keys of a store that can hold records (Zarr AnnData or SpatialData); empty for anything else, an
+    ``.h5ad`` included, which ``writes`` passes through without a record.
+    """
+    return keys(path) if _kind(path) else set()
+
+
 def _named(path) -> dict[str, dict]:
     """The store's records, by the name each is kept under."""
     kind = _kind(path)
@@ -122,7 +129,7 @@ def _carry(path, original) -> None:
     Read from the original, not from what the copy carries: an object rebuilt or read without its records still
     gets them.
     """
-    present = keys(path)
+    present = _store_keys(path)
     kept = {
         name: {**record, "keys": [k for k in record["keys"] if k in present]}
         for name, record in _named(original).items()
@@ -147,7 +154,7 @@ def _covered(path) -> set[str]:
 
 def uncovered(path) -> list[str]:
     """The keys of the store at ``path`` that no record covers."""
-    return sorted(keys(path) - _covered(path))
+    return sorted(_store_keys(path) - _covered(path))
 
 
 def _write(path, record: dict) -> None:
@@ -194,7 +201,7 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str, origin
         return None
     if _consolidated(path):
         return CONSOLIDATED.format(path=path)
-    after = keys(path)
+    after = _store_keys(path)
     if not before and original is None and records(path):
         return (
             f"{path} arrived carrying the records of another store: it is a copy. Write it again in a block that "
@@ -203,7 +210,7 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str, origin
         )
     if original is not None:
         _carry(path, original)
-    if added := sorted(after - before - _covered(path) - (keys(original) if original else set())):
+    if added := sorted(after - before - _covered(path) - (_store_keys(original) if original else set())):
         here = checkout(task.task)
         branch = subprocess.run(
             ["git", "-C", str(here), "branch", "--show-current"], capture_output=True, text=True
@@ -259,7 +266,7 @@ def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | P
         )
     if _consolidated(path):
         raise ValueError(CONSOLIDATED.format(path=path))
-    before = keys(path)
+    before = _store_keys(path)
     if original is not None and before:
         raise ValueError(f"`copy_of` is for a new store, copied from another: {path} exists already.")
     if original is not None and _kind(original) is None:

@@ -442,3 +442,11 @@ def test_keys_of_an_h5ad_directly_and_through_a_symlink(tmp_path, adata):
         found = keys(read)
         assert {"obs/a", "var/gene_name", "obsm/X_pca", "layers/counts", "X"} <= found
         assert "raw" not in found and "obs/absent" not in found
+
+
+def test_writes_passes_an_h5ad_through_without_a_record(tmp_path, adata, task):
+    path = tmp_path / "reference.h5ad"
+    adata.write_h5ad(path)
+    with writes(path, task=task):
+        adata.write_h5ad(path)
+    assert keys(path) and records(path) == []
