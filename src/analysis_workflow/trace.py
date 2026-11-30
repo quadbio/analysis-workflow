@@ -126,10 +126,15 @@ class _Walk:
         self.trace = Trace()
 
     def relative(self, path: str | Path) -> Path:
-        """``path`` relative to the repo when it is inside one of its checkouts; else as given, absolute."""
+        """``path`` relative to the repo when it is inside one of its checkouts; else absolute.
+
+        A relative path is relative to the repo's root; one that leaves it (``../other_repo/...``) is outside.
+        """
         path = Path(path).expanduser()  # `~/...` names a per-user cache, such as a downloaded model
         if not path.is_absolute():
-            return path
+            if ".." not in path.parts:
+                return path
+            path = Path(os.path.normpath(self.roots[-1] / path))  # normpath: no symlink is followed
         for root in self.roots:
             if path.is_relative_to(root):
                 return path.relative_to(root)

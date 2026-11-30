@@ -168,6 +168,18 @@ def test_a_file_in_the_home_directory_is_a_source(project, monkeypatch, tmp_path
     assert missing_inputs(tasks["agent_build_v1"]) == []
 
 
+def test_a_relative_path_that_leaves_the_repo_is_outside_it(project):
+    """`../other_repo/...` is a file of another repo: a source, named by its absolute path, not one of this repo's."""
+    main, tasks = project
+    other = main.parent / "other_repo" / "atlas.h5ad"
+    other.parent.mkdir()
+    other.write_text("atlas")
+    declare(tasks["agent_build_v1"], [{"path": RAW}, {"path": "../other_repo/atlas.h5ad"}])
+    found = trace(main / STORE, "X", start=main)
+    assert {"path": str(other), "status": "source"} in found.tasks["analysis/ds/topic/agent_build_v1"]["consumed"]
+    assert missing_inputs(tasks["agent_build_v1"]) == []
+
+
 def test_an_empty_list_is_declared(project):
     main, tasks = project
     (tasks["agent_build_v1"] / "inputs.yaml").write_text("[]\n")
