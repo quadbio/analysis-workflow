@@ -3,9 +3,9 @@
 ``with writes(path):`` lists the store's keys before and after its body and credits what appeared to the task the
 code runs in. The record lives with the data: in an AnnData store as one child of ``uns/provenance`` per block, in a
 SpatialData store as one entry of the root attribute ``provenance``; readers see it as ``adata.uns["provenance"]``
-and ``sdata.attrs["provenance"]``. A copy of a store carries its records, and a block credits only keys that none
-of them covers, so copying an object keeps each key with the task that made it. The block that writes a copy
-drops from those records the keys the copy did not keep.
+and ``sdata.attrs["provenance"]``. A block that writes a copy is told its original (``copy_of``): the copy gets the
+original's records, for the keys it kept, and the block credits only keys the original lacks, so each key stays with
+the task that made it. A new store that arrives carrying records is a copy, and is refused without ``copy_of``.
 
 A store older than its records gets them from `credit`, which adds the record a block would have written for keys
 that are already there.
@@ -18,6 +18,7 @@ node is reading.
 import datetime
 import json
 import logging
+import re
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -110,28 +111,38 @@ def records(path) -> list[dict]:
     return sorted(_named(path).values(), key=lambda record: record["at"])
 
 
-def _prune(path, present: set[str]) -> None:
-    """In a new copy, drop from the records it carries the keys it did not keep, and the records left with none."""
-    named = _named(path)
-    kept = {name: {**record, "keys": [k for k in record["keys"] if k in present]} for name, record in named.items()}
-    if kept == named:
+def _carry(path, original) -> None:
+    """Give a new copy the records of its ``original``, each for the keys the copy kept; drop those left with none.
+
+    Read from the original, not from what the copy carries: an object rebuilt or read without its records still
+    gets them.
+    """
+    present = keys(path)
+    kept = {
+        name: {**record, "keys": [k for k in record["keys"] if k in present]}
+        for name, record in _named(original).items()
+    }
+    kept = {name: record for name, record in kept.items() if record["keys"]}
+    if kept == _named(path):
         return
     root = _root(path, mode="a")
     if _kind(path) == "spatialdata":
-        root.attrs[KEY] = {name: record for name, record in kept.items() if record["keys"]}
+        root.attrs[KEY] = kept
         zarr.consolidate_metadata(str(path))
         return
-    group = root["uns"][KEY]
-    for name, record in kept.items():
-        if not record["keys"]:
-            del group[name]
-        elif record != named[name]:
-            write_elem(group, name, json.dumps(record))
+    if KEY in root["uns"]:  # the store is new, so no reader has this group open
+        del root["uns"][KEY]
+    for record in kept.values():
+        _write(path, record)
+
+
+def _covered(path) -> set[str]:
+    return {k for record in records(path) for k in record["keys"]}
 
 
 def uncovered(path) -> list[str]:
     """The keys of the store at ``path`` that no record covers."""
-    return sorted(keys(path) - {k for record in records(path) for k in record["keys"]})
+    return sorted(keys(path) - _covered(path))
 
 
 def _write(path, record: dict) -> None:
@@ -168,7 +179,7 @@ def _consolidated(path) -> bool:
     return _kind(path) == "anndata" and zarr.open_group(str(path), mode="r").metadata.consolidated_metadata is not None
 
 
-def _record(path: Path, before: set[str], task: TaskPaths, identity: str) -> str | None:
+def _record(path: Path, before: set[str], task: TaskPaths, identity: str, original: Path | None) -> str | None:
     """Record what appeared in the store since ``before``; return what broke a rule, if anything did."""
     if _kind(path) is None:
         if before:
@@ -179,10 +190,15 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str) -> str
     if _consolidated(path):
         return CONSOLIDATED.format(path=path)
     after = keys(path)
-    if not before:  # a store this block created: if it is a copy, its records name what the original held
-        _prune(path, after)
-    covered = {k for record in records(path) for k in record["keys"]}
-    if added := sorted(after - before - covered):
+    if not before and original is None and records(path):
+        return (
+            f"{path} arrived carrying the records of another store: it is a copy. Write it again in a block that "
+            "names its original, `writes(<copy>, copy_of=<original>)` (`%%writes <copy> --copy-of <original>`), so "
+            "each copied key keeps the task that made it."
+        )
+    if original is not None:
+        _carry(path, original)
+    if added := sorted(after - before - _covered(path) - (keys(original) if original else set())):
         here = checkout(task.task)
         branch = subprocess.run(
             ["git", "-C", str(here), "branch", "--show-current"], capture_output=True, text=True
@@ -205,7 +221,7 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str) -> str
 
 
 @contextmanager
-def writes(path, *, task: TaskPaths | str | Path | None = None):
+def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | Path | None = None):
     """Record what the body adds to the store at ``path``; every write into shared storage sits in one.
 
     Parameters
@@ -215,6 +231,10 @@ def writes(path, *, task: TaskPaths | str | Path | None = None):
         (a plain file) is left without a record.
     task
         The task to credit, as its directory, when that is not the one the code runs in.
+    copy_of
+        The store this block copies into ``path``, a new store. The copy gets its records for the keys it kept, and
+        only keys the original lacks are credited to the task; a key the original holds without a record stays
+        without one.
 
     Raises
     ------
@@ -222,9 +242,10 @@ def writes(path, *, task: TaskPaths | str | Path | None = None):
         If the code runs in no task directory and ``task`` is not given, or the task's README has no id; if a
         key that was in the store is gone
         after the body, since shared stores only grow; or for an AnnData store with consolidated metadata, in
-        which a record would be invisible to readers.
+        which a record would be invisible to readers; if a new store arrives carrying records without ``copy_of``,
+        or ``copy_of`` is no store or ``path`` is not new.
     """
-    path = Path(path).resolve()
+    path, original = Path(path).resolve(), copy_of and Path(copy_of).resolve()
     credited = _task(task)
     if (identity := task_id(credited.task)) is None:
         raise ValueError(
@@ -234,12 +255,16 @@ def writes(path, *, task: TaskPaths | str | Path | None = None):
     if _consolidated(path):
         raise ValueError(CONSOLIDATED.format(path=path))
     before = keys(path)
+    if original is not None and before:
+        raise ValueError(f"`copy_of` is for a new store, copied from another: {path} exists already.")
+    if original is not None and _kind(original) is None:
+        raise ValueError(f"`copy_of` names the store copied from: {original} is no AnnData or SpatialData store.")
     _open.add(path)
     try:
         yield
     finally:  # what the body did write is recorded even when it failed part-way
         _open.discard(path)
-        problem = _record(path, before, credited, identity)
+        problem = _record(path, before, credited, identity, original)
     if problem:
         raise ValueError(problem)
 
@@ -258,8 +283,7 @@ def credit(path, keys, *, task: TaskPaths | str | Path, at: datetime.datetime, y
     task
         The directory of the task that wrote them.
     at
-        When it wrote them; without a time zone, in UTC. A trace of a whole store follows only the records
-        older than what was made from it.
+        When it wrote them; without a time zone, in UTC.
 
     Returns
     -------
@@ -316,7 +340,10 @@ def is_open(path) -> bool:
 
 
 def register_magic() -> None:
-    """In IPython, make ``%%writes <path> [--task <directory>]`` run a cell inside a `writes` block."""
+    """In IPython, make ``%%writes <path> [--task <directory>] [--copy-of <original>]`` run a cell in a block.
+
+    Each value is a Python expression, as a cell would write it.
+    """
     try:
         from IPython import get_ipython
     except ImportError:
@@ -325,8 +352,11 @@ def register_magic() -> None:
         return
 
     def magic(line, cell):
-        path, _, task = line.partition("--task")
-        with writes(shell.ev(path), task=shell.ev(task) if task.strip() else None):
+        path, *options = re.split(r"\s+--(task|copy-of)\s+", line.strip())
+        given = {
+            name.replace("-", "_"): shell.ev(value) for name, value in zip(options[::2], options[1::2], strict=True)
+        }
+        with writes(shell.ev(path), **given):
             result = shell.run_cell(cell)
             if error := result.error_before_exec or result.error_in_exec:
                 raise error

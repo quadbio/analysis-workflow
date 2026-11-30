@@ -72,7 +72,7 @@ def main() -> int:
             f"Refused: `{name}` into shared storage ({target}).\n"
             "An object enters `data/<dataset>/processed/` from Python, inside a `writes` block, so the store\n"
             "records which task wrote it, and only after the human approved the write:\n"
-            "    with writes(dest):\n"
+            "    with writes(dest):  # writes(dest, copy_of=src) when src is a shared store\n"
             "        shutil.copytree(src, dest)\n"
             f"See the analysis-workflow skill (Tasks, Finish). {how_to_lift('shared-writes')}",
             file=sys.stderr,
