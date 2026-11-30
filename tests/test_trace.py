@@ -146,6 +146,16 @@ def test_a_key_of_a_raw_store_is_a_source(project):
     assert consumed == [{"path": raw_store, "keys": ["X"], "status": "source"}]
 
 
+def test_a_missing_key_of_an_h5ad_input_is_reported(project):
+    main, tasks = project
+    reference = main / "data" / "ds" / "raw" / "reference.h5ad"
+    ad.AnnData(np.ones((3, 2), dtype="float32"), obs=pd.DataFrame({"a": range(3)}, index=list("xyz"))).write_h5ad(
+        reference
+    )
+    declare(tasks["agent_build_v1"], [{"path": "data/ds/raw/reference.h5ad", "keys": ["obs/a", "X", "obs/absent"]}])
+    assert missing_inputs(tasks["agent_build_v1"]) == ["data/ds/raw/reference.h5ad: obs/absent"]
+
+
 def test_a_file_in_the_home_directory_is_a_source(project, monkeypatch, tmp_path):
     main, tasks = project
     monkeypatch.setenv("HOME", str(tmp_path))

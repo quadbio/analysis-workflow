@@ -28,7 +28,7 @@ from anndata.io import read_elem, write_elem
 from zarr.errors import ContainsGroupError
 
 from analysis_workflow.paths import TaskPaths, checkout, current_task, task_id, task_paths
-from analysis_workflow.working import CONSOLIDATED, keys_on_disk
+from analysis_workflow.working import CONSOLIDATED, slot_keys
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +55,9 @@ def _present(group, name) -> bool:
     return name in group and group[name].attrs.get("encoding-type") != "null"
 
 
-def _anndata_keys(path, prefix="") -> set[str]:
-    found = {f"{prefix}{slot}/{k}" for slot, ks in keys_on_disk(path).items() for k in ks if (slot, k) != ("uns", KEY)}
-    root = _root(path)
+def _anndata_keys(root, prefix="") -> set[str]:
+    """The keys of an open AnnData group, Zarr or h5py."""
+    found = {f"{prefix}{slot}/{k}" for slot, ks in slot_keys(root).items() for k in ks if (slot, k) != ("uns", KEY)}
     return found | {prefix + name for name in ("X", "raw") if _present(root, name)}
 
 
@@ -75,12 +75,17 @@ def _kind(path) -> str | None:
 def keys(path) -> set[str]:
     """The keys of the store at ``path``, read from its metadata; empty for anything that is not a store.
 
-    AnnData: ``<slot>/<key>``, ``X`` and ``raw``. SpatialData: ``<kind>/<element>``, and each table's keys as
-    ``tables/<name>/<slot>/<key>``.
+    AnnData, as a Zarr store or an ``.h5ad`` file (symlinks resolved): ``<slot>/<key>``, ``X`` and ``raw``.
+    SpatialData: ``<kind>/<element>``, and each table's keys as ``tables/<name>/<slot>/<key>``.
     """
+    if Path(path).suffix == ".h5ad" and Path(path).resolve().is_file():
+        import h5py  # anndata's own dependency
+
+        with h5py.File(Path(path).resolve(), "r") as root:
+            return _anndata_keys(root)
     kind = _kind(path)
     if kind == "anndata":
-        return _anndata_keys(path)
+        return _anndata_keys(_root(path))
     if kind != "spatialdata":
         return set()
     root, found = _root(path), set()
@@ -88,8 +93,16 @@ def keys(path) -> set[str]:
         for name in root[element_kind] if element_kind in root else ():
             found.add(f"{element_kind}/{name}")
             if element_kind == "tables":
-                found |= _anndata_keys(Path(path) / "tables" / name, f"tables/{name}/")
+                found |= _anndata_keys(_root(Path(path) / "tables" / name), f"tables/{name}/")
     return found
+
+
+def _store_keys(path) -> set[str]:
+    """The keys of a store that can hold records (Zarr AnnData or SpatialData).
+
+    Empty for anything else, an ``.h5ad`` included, which ``writes`` passes through without a record.
+    """
+    return keys(path) if _kind(path) else set()
 
 
 def _named(path) -> dict[str, dict]:
@@ -117,7 +130,7 @@ def _carry(path, original) -> None:
     Read from the original, not from what the copy carries: an object rebuilt or read without its records still
     gets them.
     """
-    present = keys(path)
+    present = _store_keys(path)
     kept = {
         name: {**record, "keys": [k for k in record["keys"] if k in present]}
         for name, record in _named(original).items()
@@ -142,7 +155,7 @@ def _covered(path) -> set[str]:
 
 def uncovered(path) -> list[str]:
     """The keys of the store at ``path`` that no record covers."""
-    return sorted(keys(path) - _covered(path))
+    return sorted(_store_keys(path) - _covered(path))
 
 
 def _write(path, record: dict) -> None:
@@ -189,7 +202,7 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str, origin
         return None
     if _consolidated(path):
         return CONSOLIDATED.format(path=path)
-    after = keys(path)
+    after = _store_keys(path)
     if not before and original is None and records(path):
         return (
             f"{path} arrived carrying the records of another store: it is a copy. Write it again in a block that "
@@ -198,7 +211,7 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str, origin
         )
     if original is not None:
         _carry(path, original)
-    if added := sorted(after - before - _covered(path) - (keys(original) if original else set())):
+    if added := sorted(after - before - _covered(path) - (_store_keys(original) if original else set())):
         here = checkout(task.task)
         branch = subprocess.run(
             ["git", "-C", str(here), "branch", "--show-current"], capture_output=True, text=True
@@ -254,7 +267,7 @@ def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | P
         )
     if _consolidated(path):
         raise ValueError(CONSOLIDATED.format(path=path))
-    before = keys(path)
+    before = _store_keys(path)
     if original is not None and before:
         raise ValueError(f"`copy_of` is for a new store, copied from another: {path} exists already.")
     if original is not None and _kind(original) is None:

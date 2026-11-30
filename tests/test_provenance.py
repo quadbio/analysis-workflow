@@ -430,3 +430,23 @@ def test_a_task_without_an_id_cannot_write(tmp_path, adata, task):
     with pytest.raises(ValueError, match=r"no `\*\*Id:\*\*` line"), writes(path, task=task):
         adata.write_zarr(path, consolidate_metadata=False)
     assert task_id(task) is None and not path.exists()
+
+
+def test_keys_of_an_h5ad_directly_and_through_a_symlink(tmp_path, adata):
+    adata.var["gene_name"] = [f"g{i}" for i in range(adata.n_vars)]
+    adata.layers["counts"] = adata.X.copy()
+    path = tmp_path / "reference.h5ad"
+    adata.write_h5ad(path)
+    (tmp_path / "linked.h5ad").symlink_to(path)
+    for read in (path, tmp_path / "linked.h5ad"):
+        found = keys(read)
+        assert {"obs/a", "var/gene_name", "obsm/X_pca", "layers/counts", "X"} <= found
+        assert "raw" not in found and "obs/absent" not in found
+
+
+def test_writes_passes_an_h5ad_through_without_a_record(tmp_path, adata, task):
+    path = tmp_path / "reference.h5ad"
+    adata.write_h5ad(path)
+    with writes(path, task=task):
+        adata.write_h5ad(path)
+    assert keys(path) and records(path) == []
