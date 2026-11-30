@@ -91,7 +91,8 @@ repo, a short summary.
   `pixi run --as-is`. Then, in this order: copy its `pixi.lock` into the task's worktree, check
   `git diff --stat pixi.lock`, commit, and `git worktree remove --force` the temporary checkout. The repo's settings
   list `../<main checkout's directory>-lock` under `permissions.additionalDirectories`, so the copy needs no
-  approval. After the merge the human pulls and runs `pixi install` in the main checkout.
+  approval. After the merge the human pulls and, in the main checkout, installs every environment whose lock entries
+  changed: `pixi install -e <env>` for each (plain `pixi install` installs only `default`).
 - The hook puts the worktree's `src/` first on `PYTHONPATH`, so the repo's own package is imported from the
   worktree. An editable code repo still imports from its main checkout; to run a code-repo worktree's edits, prepend
   its `src/` too. Paths to shared data come from `main_checkout(__file__)`, never from `__file__` alone, which

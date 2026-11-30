@@ -39,9 +39,10 @@ A rule is broken only with your approval. When a guard refuses something you wan
 command that lifts it for that session, `/analysis-workflow:allow <guard>`, which only you can run; the PR notes
 the exception (the template's `CONVENTIONS.md`).
 
-You work the same way, in `human_` task directories in the main checkout (the template's `CONVENTIONS.md`). A task that changes the environment locks, installs and tests
-it in a temporary checkout beside the main one; after its merge you pull and run `pixi install` there. With no
-analysis repo yet, ask Claude to start an analysis project: the skill sets one up.
+You work the same way, in `human_` task directories in the main checkout (the template's `CONVENTIONS.md`). A task that
+changes the environment locks, installs and tests it in a temporary checkout beside the main one; after its merge you
+pull and run `pixi install -e <env>` there for every environment it changed. With no analysis repo yet, ask Claude to
+start an analysis project: the skill sets one up.
 
 ## Install
 
