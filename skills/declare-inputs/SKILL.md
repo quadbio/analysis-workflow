@@ -23,8 +23,9 @@ Given several, hand each to its own subagent, with this section as its brief.
    function uses, its defaults included.
 2. List what the code **uses**, not merely loads: a key or a file read into a variable that nothing refers to is
    left out.
-   - keys of a shared store: a notebook that reads a whole object and plots two columns used those two. A task
-     that copies a store declares `*`, the whole object, also when the copy drops keys;
+   - keys of a shared store, always by name: a notebook that reads a whole object and plots two columns used those
+     two. The keys a copy of a store carries over keep their records, so a task that copies one lists only the
+     keys it used to make something new;
    - files of other tasks: in their `outputs/` or `results/`, and code imported from them;
    - data files: under `data/`; tracked files under the root `resources/` (such as the figure conventions); or
      outside the repo by absolute path (`~/...` for a per-user cache, such as a downloaded model).

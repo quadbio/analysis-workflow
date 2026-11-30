@@ -258,8 +258,7 @@ def credit(path, keys, *, task: TaskPaths | str | Path, at: datetime.datetime, y
     task
         The directory of the task that wrote them.
     at
-        When it wrote them; without a time zone, in UTC. A trace of a whole store follows only the records
-        older than what was made from it.
+        When it wrote them; without a time zone, in UTC.
 
     Returns
     -------
