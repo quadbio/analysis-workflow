@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from analysis_workflow import commit_adata, credit, writes
 from analysis_workflow.cli import app
-from analysis_workflow.trace import changed_since_declared, declared, missing_inputs, trace
+from analysis_workflow.trace import declared, missing_inputs, trace
 
 STORE = "data/ds/processed/working/a.zarr"
 RAW = "data/ds/raw/counts.h5ad"
@@ -273,38 +273,9 @@ def test_trace_command(project, monkeypatch):
     assert found["target"]["key"] == "obs/annot" and set(found) == {"target", "tasks", "edges", "undeclared"}
 
 
-def test_code_committed_after_the_declaration_is_noticed(project, git):
-    """By commit history, not by time: the two commits here fall within the same second."""
-    main, tasks = project
-    commit = ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m")
-    git("add", "-A", cwd=main)
-    git(*commit, "tasks", cwd=main)
-    build = tasks["agent_build_v1"]
-    assert not changed_since_declared(build)
-
-    (build / "scripts").mkdir()
-    (build / "scripts" / "02_more.py").write_text("x = 1\n")
-    git("add", "-A", cwd=main)
-    git(*commit, "more code", cwd=main)
-    assert changed_since_declared(build)
-
-    declare_file = build / "inputs.yaml"  # declared again, committed with or after the code
-    declare_file.write_text(declare_file.read_text() + "# again\n")
-    assert not changed_since_declared(build)
-    git("add", "-A", cwd=main)
-    git(*commit, "declared again", cwd=main)
-    assert not changed_since_declared(build)
-
-    (build / "workflow").mkdir()  # a workflow engine's files are code too
-    (build / "workflow" / "Snakefile").write_text("rule all:\n")
-    assert changed_since_declared(build)
-
-
-def test_check_inputs(project, git, monkeypatch):
+def test_check_inputs(project, monkeypatch):
     main, tasks = project
     monkeypatch.chdir(main)
-    git("add", "-A", cwd=main)
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "tasks", cwd=main)
     assert "Clean." in CliRunner().invoke(app, ["check", "inputs", *map(str, tasks.values())]).output
 
     fig = tasks["human_fig_v1"]
@@ -312,14 +283,9 @@ def test_check_inputs(project, git, monkeypatch):
     declare_file.write_text(declare_file.read_text().replace("obs/annot", "obs/typo"))
     assert missing_inputs(fig) == [f"{STORE}: obs/typo"]
 
-    annot = tasks["agent_annot_v1"]
-    (annot / "scripts").mkdir()
-    (annot / "scripts" / "01_new.py").write_text("x = 1\n")
-    assert changed_since_declared(annot) and not changed_since_declared(tasks["agent_build_v1"])
-
     demo = main / "analysis" / "topic" / "demo_v1"  # the fixture's task: a README, no inputs.yaml
     report = CliRunner().invoke(app, ["check", "inputs"]).output
-    assert str(demo) in report and "obs/typo" in report and str(annot) in report
-    assert "3 item(s)" in report
+    assert str(demo) in report and "obs/typo" in report
+    assert "2 item(s)" in report
     only = CliRunner().invoke(app, ["check", "inputs", str(tasks["agent_build_v1"])]).output
     assert "Clean." in only and os.sep not in only.split("Clean.")[0].replace("[", "")

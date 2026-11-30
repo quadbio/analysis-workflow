@@ -12,7 +12,6 @@ artifact is written as an entry of ``inputs.yaml`` is: ``{"path": ...}``, with t
 import json
 import os
 import re
-import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -22,10 +21,8 @@ from analysis_workflow.paths import (
     ANALYSIS_DIR,
     INPUTS_FILE,
     NON_TASK_DIRS,
-    NOTEBOOK_DIR,
     RESERVED_TASK_SUBDIRS,
     UNTRACKED_TASK_DIRS,
-    WORKFLOW_DIR,
     _checkouts_of,
     task_field,
     task_id,
@@ -274,17 +271,3 @@ def missing_inputs(task: Path) -> list[str]:
             missing += [f"{entry['path']}: {k}" for k in sorted(set(wanted) - keys(path) - {"*"})]
             missing += [f"{entry['path']}: `*`, all of it; {WHOLE}"] if "*" in wanted else []
     return missing
-
-
-def changed_since_declared(task: Path) -> bool:
-    """Whether the task's code changed, in git, after its ``inputs.yaml`` was last written."""
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=task, capture_output=True, text=True).stdout.strip()
-
-    code = ("scripts", NOTEBOOK_DIR, WORKFLOW_DIR)
-    if git("status", "--porcelain", "--", INPUTS_FILE):
-        return False  # being written now
-    declared_in = git("log", "-1", "--format=%H", "--", INPUTS_FILE)
-    later = git("log", "--format=%H", f"{declared_in}..HEAD", "--", *code) if declared_in else ""
-    return bool(later) or bool(git("status", "--porcelain", "--", *code))
