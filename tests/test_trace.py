@@ -135,6 +135,17 @@ def test_a_tracked_root_resource_is_a_source(project):
     assert consumed == [{"path": "resources/figure_conventions.yaml", "status": "source"}]
 
 
+def test_a_key_of_a_raw_store_is_a_source(project):
+    """Data from outside is a source whether a task read a file or a key of a store."""
+    main, tasks = project
+    raw_store = "data/ds/raw/counts.zarr"
+    ad.AnnData(np.ones((3, 2), dtype="float32")).write_zarr(main / raw_store, consolidate_metadata=False)
+    declare(tasks["agent_build_v1"], [{"path": raw_store, "keys": ["X"]}])
+    found = trace(main / STORE, "X", start=main)
+    consumed = found.tasks["analysis/ds/topic/agent_build_v1"]["consumed"]
+    assert consumed == [{"path": raw_store, "keys": ["X"], "status": "source"}]
+
+
 def test_a_file_in_the_home_directory_is_a_source(project, monkeypatch, tmp_path):
     main, tasks = project
     monkeypatch.setenv("HOME", str(tmp_path))

@@ -141,18 +141,16 @@ class _Walk:
 
     def maker(self, rel: Path, key: str | None) -> tuple[Path | None, str]:
         """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did."""
-        if key is None:
-            if (task := owner(rel)) is not None:
-                return task, "traced"
-            outside = (
-                rel.is_absolute()
-                or rel.parts[:1] == (ROOT_SOURCE_DIR,)
-                or (rel.parts[:1] == ("data",) and bool(SOURCE_DIRS & set(rel.parts[2:3])))
-            )
-            return None, SOURCE if outside else NO_RECORD
-        found = [record for record in records(self.on_disk(rel)) if key in record["keys"]]
+        outside = (
+            rel.is_absolute()
+            or rel.parts[:1] == (ROOT_SOURCE_DIR,)
+            or (rel.parts[:1] == ("data",) and bool(SOURCE_DIRS & set(rel.parts[2:3])))
+        )
+        if key is None and (task := owner(rel)) is not None:
+            return task, "traced"
+        found = [record for record in records(self.on_disk(rel)) if key in record["keys"]] if key else []
         if not found:
-            return None, NO_RECORD
+            return None, SOURCE if outside else NO_RECORD
         record = found[-1]
         task = self.tasks.get(record["task"])
         return (task, "traced") if task else (None, f"{ELSEWHERE}: {record['path']} on {record['branch']}")
