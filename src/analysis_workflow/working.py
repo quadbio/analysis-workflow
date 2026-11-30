@@ -41,7 +41,11 @@ def _in_memory(adata: AnnData) -> dict[str, set[str]]:
 
 def keys_on_disk(path) -> dict[str, set[str]]:
     """What the store at ``path`` already holds, per slot. Reads metadata only, no data."""
-    root = zarr.open_group(str(path), mode="r")
+    return slot_keys(zarr.open_group(str(path), mode="r"))
+
+
+def slot_keys(root) -> dict[str, set[str]]:
+    """The keys per slot of an open AnnData group, a Zarr store's or an ``.h5ad``'s (h5py): metadata only."""
     keys = {}
     for slot in FRAME_SLOTS:
         keys[slot] = set(root[slot].attrs.get("column-order", [])) if slot in root else set()

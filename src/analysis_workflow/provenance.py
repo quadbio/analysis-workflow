@@ -27,7 +27,7 @@ from anndata.io import read_elem, write_elem
 from zarr.errors import ContainsGroupError
 
 from analysis_workflow.paths import TaskPaths, checkout, current_task, task_id, task_paths
-from analysis_workflow.working import CONSOLIDATED, keys_on_disk
+from analysis_workflow.working import CONSOLIDATED, slot_keys
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +54,9 @@ def _present(group, name) -> bool:
     return name in group and group[name].attrs.get("encoding-type") != "null"
 
 
-def _anndata_keys(path, prefix="") -> set[str]:
-    found = {f"{prefix}{slot}/{k}" for slot, ks in keys_on_disk(path).items() for k in ks if (slot, k) != ("uns", KEY)}
-    root = _root(path)
+def _anndata_keys(root, prefix="") -> set[str]:
+    """The keys of an open AnnData group, Zarr or h5py."""
+    found = {f"{prefix}{slot}/{k}" for slot, ks in slot_keys(root).items() for k in ks if (slot, k) != ("uns", KEY)}
     return found | {prefix + name for name in ("X", "raw") if _present(root, name)}
 
 
@@ -74,12 +74,17 @@ def _kind(path) -> str | None:
 def keys(path) -> set[str]:
     """The keys of the store at ``path``, read from its metadata; empty for anything that is not a store.
 
-    AnnData: ``<slot>/<key>``, ``X`` and ``raw``. SpatialData: ``<kind>/<element>``, and each table's keys as
-    ``tables/<name>/<slot>/<key>``.
+    AnnData, as a Zarr store or an ``.h5ad`` file (symlinks resolved): ``<slot>/<key>``, ``X`` and ``raw``.
+    SpatialData: ``<kind>/<element>``, and each table's keys as ``tables/<name>/<slot>/<key>``.
     """
+    if Path(path).suffix == ".h5ad" and Path(path).resolve().is_file():
+        import h5py  # anndata's own dependency
+
+        with h5py.File(Path(path).resolve(), "r") as root:
+            return _anndata_keys(root)
     kind = _kind(path)
     if kind == "anndata":
-        return _anndata_keys(path)
+        return _anndata_keys(_root(path))
     if kind != "spatialdata":
         return set()
     root, found = _root(path), set()
@@ -87,7 +92,7 @@ def keys(path) -> set[str]:
         for name in root[element_kind] if element_kind in root else ():
             found.add(f"{element_kind}/{name}")
             if element_kind == "tables":
-                found |= _anndata_keys(Path(path) / "tables" / name, f"tables/{name}/")
+                found |= _anndata_keys(_root(Path(path) / "tables" / name), f"tables/{name}/")
     return found
 
 
