@@ -171,6 +171,8 @@ def test_a_whole_store_is_not_an_input(project, monkeypatch):
     declare(tasks["human_fig_v1"], [{"path": STORE, "keys": ["*"]}])
     with pytest.raises(ValueError, match="list the keys the code used"):
         trace(main / FIGURE, start=main)
+    with pytest.raises(ValueError, match="name the key"):
+        trace(main / STORE, "*", start=main)
     assert missing_inputs(tasks["human_fig_v1"]) == [f"{STORE}: `*`, all of it; list the keys the code used instead."]
 
 

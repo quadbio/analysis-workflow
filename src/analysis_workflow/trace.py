@@ -237,8 +237,11 @@ def trace(artifact: str | Path, key: str | None = None, *, start: str | Path = "
     Raises
     ------
     ValueError
-        If a task directory was copied, so two share an id; or a task on the path declares a whole store (``*``).
+        If a task directory was copied, so two share an id; or ``key`` or an input of a task on the path names a
+        whole store (``*``).
     """
+    if key == "*":
+        raise ValueError("A trace starts from one key of a store, not all of it (`*`): name the key.")
     walk = _Walk(Path(start).resolve())
     rel = walk.relative(Path(artifact).resolve())
     maker, status = walk.maker(rel, key)
