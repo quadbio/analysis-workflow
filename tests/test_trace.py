@@ -273,6 +273,41 @@ def test_trace_command(project, monkeypatch):
     assert found["target"]["key"] == "obs/annot" and set(found) == {"target", "tasks", "edges", "undeclared"}
 
 
+def test_a_glob_names_the_stores_a_loop_read(project, tmp_path_factory):
+    main, tasks = project
+    elsewhere = tmp_path_factory.mktemp("elsewhere")  # outside the repo, by absolute path
+    for where in (main / "data" / "ds" / "processed" / "samples", elsewhere):
+        for n, obs in ((1, {"a": [1], "b": [1]}), (2, {"a": [1]})):
+            ad.AnnData(obs=pd.DataFrame(obs, index=["x"])).write_zarr(where / f"s{n}.zarr", consolidate_metadata=False)
+    shutil.copytree(elsewhere / "s1.zarr", elsewhere / "s[2].zarr")  # a literal name that reads as a glob
+    fig = tasks["human_fig_v1"]
+    declare(
+        fig,
+        [
+            {"path": "data/ds/processed/samples/s*.zarr", "keys": ["obs/a", "obs/b"]},
+            {"path": f"{elsewhere}/s*.zarr", "keys": ["obs/b"]},
+            {"path": "data/ds/processed/none_*.zarr", "keys": ["obs/a"]},
+            {"path": f"{elsewhere}/s[2].zarr", "keys": ["obs/b"]},
+        ],
+    )
+    assert missing_inputs(fig) == [
+        "data/ds/processed/samples/s2.zarr: obs/b",
+        f"{elsewhere}/s2.zarr: obs/b",
+        "data/ds/processed/none_*.zarr",
+    ]  # `s[2].zarr` is there as named, and has obs/b; as a glob it would be s2.zarr
+
+
+def test_a_glob_under_a_checkout_whose_path_reads_as_one(repo_under_glob_characters):
+    main, _ = repo_under_glob_characters
+    task = main / "analysis" / "topic" / "demo_v1"
+    ad.AnnData(obs=pd.DataFrame({"a": [1]}, index=["x"])).write_zarr(
+        main / "data" / "s1.zarr", consolidate_metadata=False
+    )
+    (main / "data" / "gone.zarr").symlink_to(main / "data" / "nowhere")  # a broken link is not there
+    declare(task, [{"path": "data/s*.zarr", "keys": ["obs/a"]}, {"path": "data/gone.zarr"}, {"path": "data/gone*"}])
+    assert missing_inputs(task) == ["data/gone.zarr", "data/gone*"]
+
+
 def test_check_inputs(project, monkeypatch):
     main, tasks = project
     monkeypatch.chdir(main)
