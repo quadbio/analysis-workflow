@@ -27,6 +27,12 @@ def repo_under_analysis(tmp_path):
 
 
 @pytest.fixture
+def repo_under_glob_characters(tmp_path):
+    """As ``repo``, but inside a directory whose name reads as a glob."""
+    return make_repo(tmp_path / "p[1]" / "myproject")
+
+
+@pytest.fixture
 def unadopted_repo(tmp_path):
     """As ``repo``, but its settings do not enable the plugin."""
     return make_repo(tmp_path / "other", adopted=False)

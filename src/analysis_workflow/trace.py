@@ -150,7 +150,10 @@ class _Walk:
         """What ``rel`` names on disk: itself if it is there, else each path it matches as a glob; maybe none."""
         if (path := self.on_disk(rel)).exists():
             return [path]
-        return next((found for root in self.roots if (found := sorted(map(Path, glob.glob(str(root / rel)))))), [])
+        return next(
+            (found for root in self.roots if (found := sorted(root / p for p in glob.glob(str(rel), root_dir=root)))),
+            [],
+        )
 
     def maker(self, rel: Path, key: str | None) -> tuple[Path | None, str]:
         """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did."""

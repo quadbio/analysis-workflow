@@ -297,6 +297,16 @@ def test_a_glob_names_the_stores_a_loop_read(project, tmp_path_factory):
     ]  # `s[2].zarr` is there as named, and has obs/b; as a glob it would be s2.zarr
 
 
+def test_a_glob_under_a_checkout_whose_path_reads_as_one(repo_under_glob_characters):
+    main, _ = repo_under_glob_characters
+    task = main / "analysis" / "topic" / "demo_v1"
+    ad.AnnData(obs=pd.DataFrame({"a": [1]}, index=["x"])).write_zarr(
+        main / "data" / "s1.zarr", consolidate_metadata=False
+    )
+    declare(task, [{"path": "data/s*.zarr", "keys": ["obs/a"]}])
+    assert missing_inputs(task) == []
+
+
 def test_check_inputs(project, monkeypatch):
     main, tasks = project
     monkeypatch.chdir(main)
