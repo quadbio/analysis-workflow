@@ -9,6 +9,7 @@ artifacts. What a task consumed that no task made stays with that task, marked w
 artifact is written as an entry of ``inputs.yaml`` is: ``{"path": ...}``, with the ``"keys"`` of a store.
 """
 
+import glob
 import json
 import os
 import re
@@ -145,6 +146,12 @@ class _Walk:
         """Where ``rel`` is: tracked files in this checkout, shared data and untracked outputs in the main one."""
         return next((root / rel for root in self.roots if (root / rel).exists()), self.roots[-1] / rel)
 
+    def matches(self, rel: Path) -> list[Path]:
+        """What ``rel`` names on disk: itself, or each path it matches if it is a glob; none if nothing is there."""
+        if not glob.has_magic(str(rel)):
+            return [path] if (path := self.on_disk(rel)).exists() else []
+        return next((found for root in self.roots if (found := sorted(map(Path, glob.glob(str(root / rel)))))), [])
+
     def maker(self, rel: Path, key: str | None) -> tuple[Path | None, str]:
         """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did."""
         outside = (
@@ -260,14 +267,16 @@ def trace(artifact: str | Path, key: str | None = None, *, start: str | Path = "
 
 
 def missing_inputs(task: Path) -> list[str]:
-    """The declared inputs of ``task`` that are not there: a path that does not exist, a key its store lacks."""
+    """The declared inputs of ``task`` that are not there: a path or glob with nothing on disk, a key a store lacks."""
     walk = _Walk(task)
     missing = []
     for entry in declared(task) or []:
-        path = walk.on_disk(walk.relative(entry["path"]))
-        if not path.exists():
+        rel = walk.relative(entry["path"])
+        if not (found := walk.matches(rel)):
             missing.append(str(entry["path"]))
-        elif wanted := entry.get("keys"):
-            missing += [f"{entry['path']}: {k}" for k in sorted(set(wanted) - keys(path) - {"*"})]
+        elif wanted := set(entry.get("keys") or ()):
+            for path in found:  # a glob names the stores a loop read, each holding the keys
+                name = walk.relative(path) if glob.has_magic(str(rel)) else entry["path"]
+                missing += [f"{name}: {k}" for k in sorted(wanted - keys(path) - {"*"})]
             missing += [f"{entry['path']}: `*`, all of it; {WHOLE}"] if "*" in wanted else []
     return missing

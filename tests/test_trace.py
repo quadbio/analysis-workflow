@@ -273,6 +273,28 @@ def test_trace_command(project, monkeypatch):
     assert found["target"]["key"] == "obs/annot" and set(found) == {"target", "tasks", "edges", "undeclared"}
 
 
+def test_a_glob_names_the_stores_a_loop_read(project, tmp_path_factory):
+    main, tasks = project
+    elsewhere = tmp_path_factory.mktemp("elsewhere")  # outside the repo, by absolute path
+    for where in (main / "data" / "ds" / "processed" / "samples", elsewhere):
+        for n, obs in ((1, {"a": [1], "b": [1]}), (2, {"a": [1]})):
+            ad.AnnData(obs=pd.DataFrame(obs, index=["x"])).write_zarr(where / f"s{n}.zarr", consolidate_metadata=False)
+    fig = tasks["human_fig_v1"]
+    declare(
+        fig,
+        [
+            {"path": "data/ds/processed/samples/s*.zarr", "keys": ["obs/a", "obs/b"]},
+            {"path": f"{elsewhere}/s*.zarr", "keys": ["obs/b"]},
+            {"path": "data/ds/processed/none_*.zarr", "keys": ["obs/a"]},
+        ],
+    )
+    assert missing_inputs(fig) == [
+        "data/ds/processed/samples/s2.zarr: obs/b",
+        f"{elsewhere}/s2.zarr: obs/b",
+        "data/ds/processed/none_*.zarr",
+    ]
+
+
 def test_check_inputs(project, monkeypatch):
     main, tasks = project
     monkeypatch.chdir(main)

@@ -32,8 +32,9 @@ Given several, hand each to its own subagent, with this section as its brief.
 
    Leave out what the task writes itself, keys it wrote and then reads back, and package code (`src/`, sibling
    packages), which is part of the environment.
-3. Resolve a path the code builds at run time (a date, a section name, a glob) against what is on disk. Files
-   read from one directory by a loop or a glob are listed once, as that directory.
+3. Resolve a path the code builds at run time (a date, a section name, a glob) against what is on disk. Stores
+   read by a loop are listed once, as a glob that matches just those stores (`.../sample_*.zarr`), with the keys
+   read from each; other files read by a loop or a glob, once, as their directory.
 4. Write the list, and nothing else, to `<task>/inputs.yaml`. Paths inside the repo are relative to its root; keys
    are named as the store's records name them. A task that consumes nothing gets `[]`.
 
