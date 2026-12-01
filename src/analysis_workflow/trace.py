@@ -147,9 +147,9 @@ class _Walk:
         return next((root / rel for root in self.roots if (root / rel).exists()), self.roots[-1] / rel)
 
     def matches(self, rel: Path) -> list[Path]:
-        """What ``rel`` names on disk: itself, or each path it matches if it is a glob; none if nothing is there."""
-        if not glob.has_magic(str(rel)):
-            return [path] if (path := self.on_disk(rel)).exists() else []
+        """What ``rel`` names on disk: itself if it is there, else each path it matches as a glob; maybe none."""
+        if (path := self.on_disk(rel)).exists():
+            return [path]
         return next((found for root in self.roots if (found := sorted(map(Path, glob.glob(str(root / rel)))))), [])
 
     def maker(self, rel: Path, key: str | None) -> tuple[Path | None, str]:
@@ -275,8 +275,9 @@ def missing_inputs(task: Path) -> list[str]:
         if not (found := walk.matches(rel)):
             missing.append(str(entry["path"]))
         elif wanted := set(entry.get("keys") or ()):
+            literal = walk.on_disk(rel).exists()
             for path in found:  # a glob names the stores a loop read, each holding the keys
-                name = walk.relative(path) if glob.has_magic(str(rel)) else entry["path"]
+                name = entry["path"] if literal else walk.relative(path)
                 missing += [f"{name}: {k}" for k in sorted(wanted - keys(path) - {"*"})]
             missing += [f"{entry['path']}: `*`, all of it; {WHOLE}"] if "*" in wanted else []
     return missing
