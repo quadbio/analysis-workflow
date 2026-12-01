@@ -151,7 +151,11 @@ class _Walk:
         if (path := self.on_disk(rel)).exists():
             return [path]
         return next(
-            (found for root in self.roots if (found := sorted(root / p for p in glob.glob(str(rel), root_dir=root)))),
+            (
+                found
+                for root in self.roots
+                if (found := sorted(m for p in glob.glob(str(rel), root_dir=root) if (m := root / p).exists()))
+            ),
             [],
         )
 

@@ -303,8 +303,9 @@ def test_a_glob_under_a_checkout_whose_path_reads_as_one(repo_under_glob_charact
     ad.AnnData(obs=pd.DataFrame({"a": [1]}, index=["x"])).write_zarr(
         main / "data" / "s1.zarr", consolidate_metadata=False
     )
-    declare(task, [{"path": "data/s*.zarr", "keys": ["obs/a"]}])
-    assert missing_inputs(task) == []
+    (main / "data" / "gone.zarr").symlink_to(main / "data" / "nowhere")  # a broken link is not there
+    declare(task, [{"path": "data/s*.zarr", "keys": ["obs/a"]}, {"path": "data/gone.zarr"}, {"path": "data/gone*"}])
+    assert missing_inputs(task) == ["data/gone.zarr", "data/gone*"]
 
 
 def test_check_inputs(project, monkeypatch):
