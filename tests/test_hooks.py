@@ -175,6 +175,7 @@ def pixi_main(repo):
         ("pixi add numpy", "analysis/topic"),  # the nearest manifest is main's
         ("cd analysis/bench_v1 && cd ../.. && pixi install", "."),
         ('cd "$TASK" && pixi install', "."),  # where it runs is only known at run time
+        ("(cd analysis/bench_v1 && pixi install); pixi install", "."),  # the subshell's cd ends with it
     ],
 )
 def test_pixi_blocks_installing_the_main_checkout_from_it(pixi_main, command, where):

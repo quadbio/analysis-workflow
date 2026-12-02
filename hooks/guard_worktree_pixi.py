@@ -46,18 +46,19 @@ from _repo import (
 def _calls(command: str, cwd: Path) -> list[tuple[list[str], Path | None]] | None:
     """Each `pixi` call that changes or uses an environment, with where it runs after the `cd`s before it.
 
-    None if the command is unparsable; a directory is None if only known at run time.
+    None if the command is unparsable; a directory is None if only known at run time, or when a subshell or a pipe
+    may have scoped the `cd`.
     """
     calls = shell_calls(command, frozenset({"pixi", "cd"}))
     if calls is None:
         return None
-    found, here = [], cwd
+    found, here, scoped = [], cwd, any(c in command for c in "(|")
     for name, args in calls:
         if name == "pixi":
             found += [(args, here)] if changes_environment(args) else []
             continue
         target = args[0] if args else "~"
-        known = here is not None and target != "-" and not any(c in target for c in "$`")
+        known = here is not None and not scoped and target != "-" and not any(c in target for c in "$`")
         here = (here / Path(target).expanduser()).resolve() if known else None
         here = here if here is not None and here.is_dir() else None
     return found
