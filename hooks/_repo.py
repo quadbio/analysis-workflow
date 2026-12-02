@@ -138,7 +138,12 @@ def pixi_calls(command: str, comments: bool = False) -> list[list[str]] | None:
     calls = shell_calls(command, frozenset({"pixi"}), comments)
     if calls is None:
         return None
-    return [args for _, args in calls if next((a for a in args if a in PIXI_SUBCOMMANDS), None) in PIXI_ENV_COMMANDS]
+    return [args for _, args in calls if changes_environment(args)]
+
+
+def changes_environment(args: list[str]) -> bool:
+    """Whether a `pixi` call's arguments name a command that changes or uses an environment."""
+    return next((a for a in args if a in PIXI_SUBCOMMANDS), None) in PIXI_ENV_COMMANDS
 
 
 #: Options of `pixi run`, `shell` and `shell-hook` that take a value (from their `--help`).

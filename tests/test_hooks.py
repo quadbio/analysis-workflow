@@ -83,6 +83,7 @@ def test_pixi_blocks_root_workspace_of_a_worktree(pixi_worktree, command):
     [
         ("pixi list", "."),
         ("pixi install", "analysis/bench_v1"),  # task-local workspace
+        ("cd analysis/bench_v1 && pixi install", "."),
         ('gh pr create --body "run pixi install in main"', "."),  # quoted text
     ],
 )
@@ -172,6 +173,8 @@ def pixi_main(repo):
         ("pixi lock", "."),
         ("pixi run python x.py", "."),  # installs first when the lock is ahead
         ("pixi add numpy", "analysis/topic"),  # the nearest manifest is main's
+        ("cd analysis/bench_v1 && cd ../.. && pixi install", "."),
+        ('cd "$TASK" && pixi install', "."),  # where it runs is only known at run time
     ],
 )
 def test_pixi_blocks_installing_the_main_checkout_from_it(pixi_main, command, where):
@@ -182,11 +185,13 @@ def test_pixi_allows_in_the_main_checkout(pixi_main, unadopted_repo, git):
     assert run("guard_worktree_pixi.py", bash("pixi run --as-is python x.py", pixi_main)) == 0
     assert run("guard_worktree_pixi.py", bash("pixi list", pixi_main)) == 0
     assert run("guard_worktree_pixi.py", bash("pixi install", pixi_main / "analysis" / "bench_v1")) == 0
+    assert run("guard_worktree_pixi.py", bash("cd analysis/bench_v1 && pixi install", pixi_main)) == 0
     lock_checkout = pixi_main.parent / f"{pixi_main.name}-lock"  # where a task changes the environment
     git("worktree", "add", "--detach", str(lock_checkout), cwd=pixi_main)
     (lock_checkout / "pixi.toml").write_text((pixi_main / "pixi.toml").read_text())
     assert run("guard_worktree_pixi.py", bash(f"pixi install -m {lock_checkout}/pixi.toml", pixi_main)) == 0
     assert run("guard_worktree_pixi.py", bash("pixi install --frozen", lock_checkout)) == 0
+    assert run("guard_worktree_pixi.py", bash(f"cd {lock_checkout} && pixi install --frozen", pixi_main)) == 0
     assert run("guard_worktree_pixi.py", bash("pixi install", unadopted_repo[0])) == 0
 
 
