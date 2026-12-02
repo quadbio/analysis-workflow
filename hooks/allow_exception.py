@@ -34,9 +34,12 @@ def main() -> int:
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(f"{g}\n" for g in dict.fromkeys([*lifted(payload), guard])))
+    what = "What it now lets through"
+    if guard == "pixi":  # installing the main checkout's environment is within the rules once the human allows it
+        what = "It may install the main checkout's environment (session-start rule 5); anything else it lets through"
     print(
-        f"The human lifted the `{guard}` guard for this session. What it now lets through is an exception to "
-        "these conventions: note it as the repo's `CONVENTIONS.md` says."
+        f"The human lifted the `{guard}` guard for this session. {what} is an exception to these conventions: "
+        "note it as the repo's `CONVENTIONS.md` says."
     )
     return 0
 

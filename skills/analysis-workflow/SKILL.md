@@ -81,7 +81,7 @@ repo, a short summary.
 ## Environments
 
 - The root `pixi.toml` is shared; reusability decides what goes in. A benchmark's candidates go task-local.
-- The human installs the main checkout's environment one session at a time. The session-start hook activates it
+- The main checkout's environment is installed one session at a time, by whom session-start rule 5 names. The session-start hook activates it
   for every Bash command, subagents' included: run `python …` directly. Anything run outside a session uses
   `pixi run --manifest-path <main>/pixi.toml --as-is …`, as batch jobs do; without `--as-is`, pixi relocks or
   installs into main whenever its manifest or lock is ahead of the environment.
@@ -92,8 +92,8 @@ repo, a short summary.
   `pixi run --as-is`. Then, in this order: copy its `pixi.lock` into the task's worktree, check
   `git diff --stat pixi.lock`, commit, and `git worktree remove --force` the temporary checkout. The repo's settings
   list `../<main checkout's directory>-lock` under `permissions.additionalDirectories`, so the copy needs no
-  approval. After the merge the human pulls and, in the main checkout, installs every environment whose lock entries
-  changed: `pixi install -e <env>` for each (plain `pixi install` installs only `default`).
+  approval. After the merge the main checkout is pulled and, by whom rule 5 names, every environment whose lock
+  entries changed is installed there: `pixi install -e <env>` for each (plain `pixi install` installs only `default`).
 - The hook puts the worktree's `src/` first on `PYTHONPATH`, so the repo's own package is imported from the
   worktree. An editable code repo still imports from its main checkout; to run a code-repo worktree's edits, prepend
   its `src/` too. Paths to shared data come from `main_checkout(__file__)`, never from `__file__` alone, which
