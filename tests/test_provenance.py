@@ -301,6 +301,19 @@ def test_spatialdata_layout(tmp_path, adata, task, other):
     assert [r["path"] for r in records(copy)] == ["analysis/topic/demo_v1"]
 
 
+def test_after_a_block_a_spatialdata_store_lists_everything_on_disk(tmp_path, adata, task):
+    """SpatialData finds elements through the consolidated metadata: one written past it is listed after the block."""
+    path = tmp_path / "section.zarr"
+    with writes(path, task=task):
+        spatial_store(path, adata)
+    with writes(path, task=task):
+        adata.write_zarr(path / "tables" / "new", consolidate_metadata=False)
+
+    on_disk = {k for k, _ in zarr.open_group(str(path), mode="r", use_consolidated=False).members(max_depth=None)}
+    listed = zarr.open_group(str(path), mode="r").metadata.consolidated_metadata.flattened_metadata
+    assert "tables/new" in on_disk and on_disk <= set(listed)
+
+
 def test_spatialdata_reads_and_carries_the_records(tmp_path, adata, task, other):
     sd = pytest.importorskip("spatialdata")
     gpd = pytest.importorskip("geopandas")

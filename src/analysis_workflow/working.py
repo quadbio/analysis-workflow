@@ -26,8 +26,9 @@ SLOTS = (*FRAME_SLOTS, *MAPPING_SLOTS)
 
 #: Why a working object must not be consolidated.
 CONSOLIDATED = (
-    "{path} has consolidated metadata. Keys added to such a store are silently invisible to readers, so a working "
-    "object must not be consolidated. Rewrite it with adata.write_zarr(..., consolidate_metadata=False)."
+    "{path} has consolidated metadata: anndata refuses to add to it, and keys written past anndata are invisible to "
+    "readers. Rewrite it with adata.write_zarr(..., consolidate_metadata=False). Why: the analysis-workflow skill, "
+    "references/storage.md, 'Consolidated metadata'."
 )
 
 
