@@ -23,7 +23,7 @@ Elsewhere:
 - figures, analysis methods, and the compute environment with its job submission: their own docs or skills.
   Nothing here covers them, and these conventions hold on any machine;
 - what a task consumed, and how an artifact was made: the `declare-inputs` and `trace-lineage` skills;
-- why the storage rules are what they are: `references/storage.md`.
+- why the storage rules are what they are, consolidated metadata included: `references/storage.md`.
 
 ## Where code goes
 
