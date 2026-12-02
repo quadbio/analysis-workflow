@@ -83,6 +83,7 @@ def test_pixi_blocks_root_workspace_of_a_worktree(pixi_worktree, command):
     [
         ("pixi list", "."),
         ("pixi install", "analysis/bench_v1"),  # task-local workspace
+        ("cd analysis/bench_v1 && pixi install", "."),
         ('gh pr create --body "run pixi install in main"', "."),  # quoted text
     ],
 )
@@ -154,10 +155,45 @@ def test_task_paths_allows_job_scripts(pixi_worktree, rel, line):
     assert run("guard_task_paths.py", write(pixi_worktree / rel, f"#!/bin/bash\n{line}\n")) == 0
 
 
-def test_pixi_allows_the_main_checkout(repo):
+@pytest.fixture
+def pixi_main(repo):
+    """The main checkout, with the root manifest and a task-local one."""
     main, _ = repo
     (main / "pixi.toml").write_text('[pypi-dependencies]\nmyproject = { path = ".", editable = true }\n')
-    assert run("guard_worktree_pixi.py", bash("pixi install", main)) == 0
+    (main / "analysis" / "bench_v1").mkdir()
+    (main / "analysis" / "bench_v1" / "pixi.toml").write_text("[workspace]\n")
+    return main
+
+
+@pytest.mark.parametrize(
+    ("command", "where"),
+    [
+        ("pixi install", "."),
+        ("pixi install --locked -e gpu", "."),
+        ("pixi lock", "."),
+        ("pixi run python x.py", "."),  # installs first when the lock is ahead
+        ("pixi add numpy", "analysis/topic"),  # the nearest manifest is main's
+        ("cd analysis/bench_v1 && cd ../.. && pixi install", "."),
+        ('cd "$TASK" && pixi install', "."),  # where it runs is only known at run time
+        ("(cd analysis/bench_v1 && pixi install); pixi install", "."),  # the subshell's cd ends with it
+    ],
+)
+def test_pixi_blocks_installing_the_main_checkout_from_it(pixi_main, command, where):
+    assert run("guard_worktree_pixi.py", bash(command, pixi_main / where)) == 2
+
+
+def test_pixi_allows_in_the_main_checkout(pixi_main, unadopted_repo, git):
+    assert run("guard_worktree_pixi.py", bash("pixi run --as-is python x.py", pixi_main)) == 0
+    assert run("guard_worktree_pixi.py", bash("pixi list", pixi_main)) == 0
+    assert run("guard_worktree_pixi.py", bash("pixi install", pixi_main / "analysis" / "bench_v1")) == 0
+    assert run("guard_worktree_pixi.py", bash("cd analysis/bench_v1 && pixi install", pixi_main)) == 0
+    lock_checkout = pixi_main.parent / f"{pixi_main.name}-lock"  # where a task changes the environment
+    git("worktree", "add", "--detach", str(lock_checkout), cwd=pixi_main)
+    (lock_checkout / "pixi.toml").write_text((pixi_main / "pixi.toml").read_text())
+    assert run("guard_worktree_pixi.py", bash(f"pixi install -m {lock_checkout}/pixi.toml", pixi_main)) == 0
+    assert run("guard_worktree_pixi.py", bash("pixi install --frozen", lock_checkout)) == 0
+    assert run("guard_worktree_pixi.py", bash(f"cd {lock_checkout} && pixi install --frozen", pixi_main)) == 0
+    assert run("guard_worktree_pixi.py", bash("pixi install", unadopted_repo[0])) == 0
 
 
 TEMPLATE_README = (Path(__file__).parents[1] / "src" / "analysis_workflow" / "task_template" / "README.md").read_text()
@@ -468,6 +504,15 @@ def test_a_guard_is_lifted_only_by_name_and_only_for_the_session(repo, refused, 
     assert run(hook, call | {"session_id": "s1"}) == 0
     assert run(hook, call | {"session_id": "s2"}) == 2  # another session
     assert run(hook, call) == 2
+
+
+def test_installing_the_main_checkout_is_allowed_only_for_a_session_the_human_allowed(pixi_main, plugin_data):
+    call = bash("pixi install", pixi_main) | {"session_id": "s1"}
+    blocked = result("guard_worktree_pixi.py", call)
+    assert blocked.returncode == 2 and "`/analysis-workflow:allow pixi`" in blocked.stderr
+    allow("pixi", pixi_main)
+    assert run("guard_worktree_pixi.py", call) == 0
+    assert run("guard_worktree_pixi.py", call | {"session_id": "s2"}) == 2
 
 
 def test_layout_at_stop_is_lifted_with_the_guard(repo, plugin_data):

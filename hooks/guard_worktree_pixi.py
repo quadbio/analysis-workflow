@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Block `pixi` commands that build or change an environment on the ROOT workspace of a git worktree.
+"""Block `pixi` commands that change a git worktree's ROOT workspace, or install into the main checkout's.
 
 An analysis repo's root `pixi.toml` declares its own package as an editable path dependency
 (`path = "."`), so installing from a worktree rebases that package, and every path it resolves,
@@ -8,8 +8,10 @@ blocked too: a worktree runs on the main checkout's environment. Allowed through
 
 - a task-local manifest (no `path = "."`), which is its own workspace;
 - `--manifest-path` pointing outside `.claude/worktrees`, where `path = "."` resolves correctly: a sibling
-  checkout used to change the environment, or the main checkout with `--as-is` (`run`, `shell`, `shell-hook`),
-  since anything else relocks or installs into main when its manifest or lock is ahead of its environment.
+  checkout used to change the environment, or the main checkout with `--as-is` (`run`, `shell`, `shell-hook`).
+
+On the main checkout's own manifest, from the main checkout too, anything but `--as-is` relocks or installs into
+main when its manifest or lock is ahead of its environment; only the human installs it, or a session they allowed.
 
 It acts only in a repo that has adopted the plugin. Any unquoted `pixi` token counts, wherever it
 stands; words inside quoted text (a PR body) do not. The guard is against accidents, not obfuscation,
@@ -30,24 +32,48 @@ from _repo import (
     PIXI_ENV_COMMANDS,
     adopted,
     as_is,
+    changes_environment,
     checkouts,
     how_to_lift,
     is_root_of_worktree,
     lifted,
     manifest_arg,
     nearest_manifest,
-    pixi_calls,
+    shell_calls,
 )
 
 
-def _manifest(args: list[str], cwd: Path) -> Path | None:
+def _calls(command: str, cwd: Path) -> list[tuple[list[str], Path | None]] | None:
+    """Each `pixi` call that changes or uses an environment, with where it runs after the `cd`s before it.
+
+    None if the command is unparsable; a directory is None if only known at run time, or when a subshell or a pipe
+    may have scoped the `cd`.
+    """
+    calls = shell_calls(command, frozenset({"pixi", "cd"}))
+    if calls is None:
+        return None
+    found, here, scoped = [], cwd, any(c in command for c in "(|")
+    for name, args in calls:
+        if name == "pixi":
+            found += [(args, here)] if changes_environment(args) else []
+            continue
+        target = args[0] if args else "~"
+        known = here is not None and not scoped and target != "-" and not any(c in target for c in "$`")
+        here = (here / Path(target).expanduser()).resolve() if known else None
+        here = here if here is not None and here.is_dir() else None
+    return found
+
+
+def _manifest(args: list[str], cwd: Path | None) -> Path | None:
     """The manifest a call acts on; None if it is only known at run time."""
     named = manifest_arg(args)
     if named is None:
-        return nearest_manifest(cwd)
+        return None if cwd is None else nearest_manifest(cwd)
     if any(c in named for c in "$`"):
         return None  # shell-expanded at run time, so not provably outside a worktree
     path = Path(named)
+    if cwd is None and not path.is_absolute():
+        return None
     path = (cwd / path).resolve() if not path.is_absolute() else path.resolve()
     return path / "pixi.toml" if path.is_dir() else path
 
@@ -63,30 +89,34 @@ def main() -> int:
     command = payload.get("tool_input", {}).get("command", "")
     cwd = Path(payload.get("cwd") or ".").resolve()
 
-    if ".claude/worktrees" not in str(cwd) and "--manifest-path" not in command and " -m " not in command:
+    if "pixi" not in command:
         return 0
-    calls = pixi_calls(command)
+    calls = _calls(command, cwd)
     on_main = False
     if calls is None:  # unparsable: fall back to the conservative text match
         pattern = rf"\bpixi\b.*\b({'|'.join(PIXI_ENV_COMMANDS)})\b"
-        blocked = ".claude/worktrees" in str(cwd) and re.search(pattern, command) and _in_adopted_repo(cwd)
+        blocked = re.search(pattern, command) and _in_adopted_repo(cwd)
     else:
-        manifests = [_manifest(args, cwd) for args in calls]
+        manifests = [_manifest(args, where) for args, where in calls]
         blocked = any(_in_adopted_repo(cwd) if m is None else is_root_of_worktree(m) for m in manifests)
-        found = checkouts(cwd) if ".claude/worktrees" in str(cwd) else None
+        found = checkouts(cwd)
         if found and adopted(found[0]):
             main_manifest = (found[1] / "pixi.toml").resolve()
-            on_main = any(_manifest(args, cwd) == main_manifest and not as_is(args) for args in calls)
+            on_main = any(
+                m is not None and m.resolve() == main_manifest and not as_is(args)
+                for (args, _), m in zip(calls, manifests, strict=True)
+            )
     if not (on_main or blocked) or "pixi" in lifted(payload):
         return 0
     if not blocked:
         print(
-            "Refused: a `pixi` call on the main checkout's environment without `--as-is`, from a worktree.\n"
+            "Refused: a `pixi` call on the main checkout's environment without `--as-is`.\n"
             "It would relock or install into main whenever main's manifest or lock is ahead of its environment.\n"
             "  - to run something: python <script> (this session runs on the main checkout's environment),\n"
             "    or pixi run --manifest-path <main checkout>/pixi.toml --as-is python <script>\n"
             "  - to change the environment: lock and install it in a temporary checkout beside the main one\n"
-            "    (skill, Environments); installing the MAIN checkout's environment is the human's.\n"
+            "    (skill, Environments); the main checkout's environment is installed only by the human, or by a\n"
+            "    session they allowed (last line).\n"
             f"{how_to_lift('pixi')}",
             file=sys.stderr,
         )
@@ -99,7 +129,8 @@ def main() -> int:
         "  - to run something: python <script> (this session runs on the main checkout's environment),\n"
         "    or pixi run --manifest-path <main checkout>/pixi.toml --as-is python <script>\n"
         "  - to change the environment: lock and install it in a temporary checkout beside the main one\n"
-        "    (skill, Environments); installing the MAIN checkout's environment is the human's.\n"
+        "    (skill, Environments); the main checkout's environment is installed only by the human, or by a\n"
+        "    session they allowed (last line).\n"
         f"{how_to_lift('pixi')}",
         file=sys.stderr,
     )

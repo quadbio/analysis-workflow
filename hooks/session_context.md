@@ -13,8 +13,9 @@ analysis code, outputs or data. Always:
 4. Shared objects grow by addition only, and every write to shared storage sits in a `writes` block, which records
    in the store which task wrote what. Such a write needs the human's sign-off first (for `commit_adata`, on its
    dry run) and never runs from a batch job.
-5. A worktree, and every batch job submitted from it, runs on the main checkout's environment; only the human
-   installs it, in the main checkout. The line below says whether it is active in every Bash command. Batch jobs
+5. A worktree, and every batch job submitted from it, runs on the main checkout's environment. Only the human
+   installs it, in the main checkout, or a session the human allowed in its own window
+   (`/analysis-workflow:allow pixi`). The line below says whether it is active in every Bash command. Batch jobs
    run `pixi run --manifest-path "$MAIN/pixi.toml" --as-is ...`.
 
 A rule of these conventions is broken only with the human's explicit approval, and the exception is noted as the
