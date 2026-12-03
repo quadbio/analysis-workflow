@@ -241,9 +241,18 @@ def layout(start: Path = typer.Argument(Path("."), help="Any path inside the rep
 
 @check.command("provenance")
 def provenance(store: Path = typer.Argument(..., help="An AnnData or SpatialData zarr store.")) -> None:
-    """Report the keys of a store that no record credits to a task: written outside a `writes` block."""
+    """Report the keys of a store that no record credits to a task: written outside a `writes` block.
+
+    Keys amended, with approval, are listed with their task.
+    """
     found = records(store)
     typer.echo(f"{store}: {len(found)} record(s) from {len({r['task'] for r in found})} task(s)\n")
+    amended = [(key, r) for r in found for key in r.get("amends", [])]
+    if amended:
+        typer.echo(f"[keys amended]  {len(amended)}, each by the task named, as approved")
+        for key, r in amended:
+            typer.echo(f"  {key}  {r['path']}, {r['at'][:10]}: {r['approved']}")
+        typer.echo("")
     missing = uncovered(store)
     typer.echo(f"[keys without a record]  {len(missing)} found")
     for key in missing:

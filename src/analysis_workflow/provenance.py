@@ -7,6 +7,10 @@ and ``sdata.attrs["provenance"]``. A block that writes a copy is told its origin
 original's records, for the keys it kept, and the block credits only keys the original lacks, so each key stays with
 the task that made it. A new store that arrives carrying records is a copy, and is refused without ``copy_of``.
 
+A key the block changes in place, or in a copy, an exception the human approved, is named in ``amends`` with that
+approval in ``approved``: the block credits it to the task too, and its record holds both. The key's last record
+names its maker; the earlier ones, what it was made from.
+
 A store older than its records gets them from `credit`, which adds the record a block would have written for keys
 that are already there.
 
@@ -20,6 +24,7 @@ import json
 import logging
 import re
 import subprocess
+from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -119,7 +124,8 @@ def _named(path) -> dict[str, dict]:
 def records(path) -> list[dict]:
     """The records in the store at ``path``, oldest first: ``{"task", "path", "branch", "keys", "at"}`` each.
 
-    One added by `credit` also holds ``recorded``, when it was added.
+    One added by `credit` also holds ``recorded``, when it was added; one of a block that amended keys, those keys
+    (``amends``, also in ``keys``) and who approved it, when and where (``approved``).
     """
     return sorted(_named(path).values(), key=lambda record: record["at"])
 
@@ -131,10 +137,12 @@ def _carry(path, original) -> None:
     gets them.
     """
     present = _store_keys(path)
-    kept = {
-        name: {**record, "keys": [k for k in record["keys"] if k in present]}
-        for name, record in _named(original).items()
-    }
+    kept = {}
+    for name, record in _named(original).items():
+        trimmed = {f: [k for k in record[f] if k in present] for f in ("keys", "amends") if f in record}
+        kept[name] = {**record, **trimmed}
+        if kept[name].get("amends") == []:
+            del kept[name]["amends"], kept[name]["approved"]
     kept = {name: record for name, record in kept.items() if record["keys"]}
     if kept == _named(path):
         return
@@ -192,8 +200,16 @@ def _consolidated(path) -> bool:
     return _kind(path) == "anndata" and zarr.open_group(str(path), mode="r").metadata.consolidated_metadata is not None
 
 
-def _record(path: Path, before: set[str], task: TaskPaths, identity: str, original: Path | None) -> str | None:
-    """Record what appeared in the store since ``before``; return what broke a rule, if anything did."""
+def _record(
+    path: Path,
+    before: set[str],
+    task: TaskPaths,
+    identity: str,
+    original: Path | None,
+    amends: Iterable[str] = (),
+    approved: str | None = None,
+) -> str | None:
+    """Record what appeared in the store since ``before``, and ``amends``; return what broke a rule, if anything did."""
     if _kind(path) is None:
         if before:
             return f"{path} was a store before the block and is none now. Shared stores only grow."
@@ -211,7 +227,9 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str, origin
         )
     if original is not None:
         _carry(path, original)
-    if added := sorted(after - before - _covered(path) - (_store_keys(original) if original else set())):
+    added = sorted(after - before - _covered(path) - (_store_keys(original) if original else set()))
+    amended = [k for k in amends if k in after]
+    if added or amended:
         here = checkout(task.task)
         branch = subprocess.run(
             ["git", "-C", str(here), "branch", "--show-current"], capture_output=True, text=True
@@ -220,21 +238,31 @@ def _record(path: Path, before: set[str], task: TaskPaths, identity: str, origin
             "task": identity,
             "path": task.task.relative_to(here).as_posix(),
             "branch": branch or None,
-            "keys": added,
+            "keys": sorted(added + amended),
             "at": datetime.datetime.now(datetime.UTC).strftime(TIME),
+            **({"amends": amended, "approved": approved} if amended else {}),
         }
         _write(path, record)
-        logger.info("Recorded %d key(s) of %s for %s.", len(added), path.name, record["path"])
+        logger.info("Recorded %d key(s) of %s for %s.", len(record["keys"]), path.name, record["path"])
     if gone := sorted(before - after):
         return (
             f"No longer in {path}: {', '.join(gone)}. Shared stores only grow; removing or renaming a key means "
             "a new dated copy."
         )
+    if lost := sorted(set(amends) - after):
+        return f"Amended, but not in {path}: {', '.join(lost)}."
     return None
 
 
 @contextmanager
-def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | Path | None = None):
+def writes(
+    path,
+    *,
+    task: TaskPaths | str | Path | None = None,
+    copy_of: str | Path | None = None,
+    amends: Iterable[str] | None = None,
+    approved: str | None = None,
+):
     """Record what the body adds to the store at ``path``; every write into shared storage sits in one.
 
     Parameters
@@ -248,6 +276,11 @@ def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | P
         The store this block copies into ``path``, a new store. The copy gets its records for the keys it kept, and
         only keys the original lacks are credited to the task; a key the original holds without a record stays
         without one.
+    amends
+        Keys of the store, or of ``copy_of``, that the body changes: an exception to adding keys only, which the human
+        approved. The block credits them to the task.
+    approved
+        Who approved ``amends``, when and where, as the record will tell it: ``"<name>, <date>, <issue or PR>"``.
 
     Raises
     ------
@@ -256,7 +289,8 @@ def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | P
         key that was in the store is gone
         after the body, since shared stores only grow; or for an AnnData store with consolidated metadata, in
         which a record would be invisible to readers; if a new store arrives carrying records without ``copy_of``,
-        or ``copy_of`` is no store or ``path`` is not new.
+        or ``copy_of`` is no store or ``path`` is not new; if ``amends`` comes without ``approved`` or the other way
+        round, or names a key that was not there before the block or is not there after it.
     """
     path, original = Path(path).resolve(), copy_of and Path(copy_of).resolve()
     credited = _task(task)
@@ -272,12 +306,22 @@ def writes(path, *, task: TaskPaths | str | Path | None = None, copy_of: str | P
         raise ValueError(f"`copy_of` is for a new store, copied from another: {path} exists already.")
     if original is not None and _kind(original) is None:
         raise ValueError(f"`copy_of` names the store copied from: {original} is no AnnData or SpatialData store.")
+    amended = sorted(set(amends or ()))
+    if bool(amended) != bool(approved and approved.strip()):
+        raise ValueError(
+            "`amends` names the keys the block changes, and `approved` who approved that, when and where: give both."
+        )
+    if absent := [k for k in amended if k not in (_store_keys(original) if original else before)]:
+        raise ValueError(
+            f"`amends` names keys already in {original or path}, and these are not: {', '.join(absent)}. "
+            "A new key needs no approval."
+        )
     _open.add(path)
     try:
         yield
     finally:  # what the body did write is recorded even when it failed part-way
         _open.discard(path)
-        problem = _record(path, before, credited, identity, original)
+        problem = _record(path, before, credited, identity, original, amended, approved)
     if problem:
         raise ValueError(problem)
 
@@ -353,9 +397,10 @@ def is_open(path) -> bool:
 
 
 def register_magic() -> None:
-    """In IPython, make ``%%writes <path> [--task <directory>] [--copy-of <original>]`` run a cell in a block.
+    """In IPython, make ``%%writes <path>`` run a cell in a block.
 
-    Each value is a Python expression, as a cell would write it.
+    Options as `writes` takes them: ``--task``, ``--copy-of``, ``--amends`` and ``--approved``. Each value is a
+    Python expression, as a cell would write it.
     """
     try:
         from IPython import get_ipython
@@ -365,7 +410,7 @@ def register_magic() -> None:
         return
 
     def magic(line, cell):
-        path, *options = re.split(r"\s+--(task|copy-of)\s+", line.strip())
+        path, *options = re.split(r"\s+--(task|copy-of|amends|approved)\s+", line.strip())
         given = {
             name.replace("-", "_"): shell.ev(value) for name, value in zip(options[::2], options[1::2], strict=True)
         }

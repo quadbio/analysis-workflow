@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+import zarr
 from typer.testing import CliRunner
 
 from analysis_workflow import commit_adata, credit, writes
@@ -205,6 +206,20 @@ def test_a_copied_key_traces_to_the_task_that_wrote_it(project):
     with writes(copy, task=tasks["human_fig_v1"], copy_of=main / STORE):
         shutil.copytree(main / STORE, copy)
     assert trace(copy, "obs/annot", start=main).target["task"].endswith("agent_annot_v1")
+
+
+def test_an_amended_key_traces_through_the_amending_task_to_its_maker(project):
+    """The task that amended a key made it, from the version the task before it left."""
+    main, tasks = project
+    fix = new_task(main / "analysis" / "ds" / "topic" / "agent_fix_v1", "0000000f")
+    obs = zarr.open_group(str(main / STORE), mode="a")["obs"]
+    with writes(main / STORE, task=fix, amends=["obs/annot"], approved="the human, 2026-12-03, #60"):
+        ad.io.write_elem(obs, "annot", np.array(["y"] * 6, dtype=object))
+    declare(fix, [{"path": STORE, "keys": ["obs/annot"]}])
+
+    found = trace(main / STORE, "obs/annot", start=main)
+    assert found.target["task"].endswith("agent_fix_v1")
+    assert ("agent_annot_v1", "agent_fix_v1", ((STORE, "obs/annot"),)) in edges(found)
 
 
 def test_a_credited_key_is_traced_to_its_task(project):

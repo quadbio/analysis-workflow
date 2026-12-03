@@ -230,6 +230,75 @@ def test_a_copy_credits_no_key_of_its_original(tmp_path, store, other):
     assert uncovered(copy) == ["obsm/X_stray"] and len(records(copy)) == 1
 
 
+APPROVED = "the human, 2026-12-03, #60"
+
+
+def amended_by(store):
+    """What `check provenance` says of the store's amended keys."""
+    out = CliRunner().invoke(app, ["check", "provenance", str(store)]).output
+    return [line.strip() for line in out.split("[keys amended]")[1].split("\n\n")[0].splitlines()[1:]]
+
+
+def test_an_approved_amendment_in_place_is_credited_to_the_amending_task(store, adata, other):
+    root = zarr.open_group(str(store), mode="a")
+    with writes(store, task=other, amends=["obs/a"], approved=APPROVED):
+        ad.io.write_elem(root["obs"], "a", np.arange(20)[::-1])
+        ad.io.write_elem(root["obsm"], "X_new", np.zeros((20, 2)))
+    first, last = records(store)
+    assert "obs/a" in first["keys"]  # what the key was made from
+    assert last["keys"] == ["obs/a", "obsm/X_new"] and last["amends"] == ["obs/a"] and last["approved"] == APPROVED
+    assert amended_by(store) == [f"obs/a  analysis/topic/other_v1, {last['at'][:10]}: {APPROVED}"]
+    assert uncovered(store) == []
+
+
+def test_an_approved_amendment_in_a_dated_copy_is_credited_to_the_amending_task(tmp_path, store, other):
+    copy = tmp_path / "dated.zarr"
+    adata = ad.read_zarr(store)
+    adata.obs["a"] = adata.obs["a"][::-1].to_numpy()
+    with writes(copy, task=other, copy_of=store, amends=["obs/a"], approved=APPROVED):
+        adata.write_zarr(copy, consolidate_metadata=False)
+    old, new = records(copy)
+    assert old["path"] == "analysis/topic/demo_v1" and new["keys"] == new["amends"] == ["obs/a"]
+    assert amended_by(copy) == [f"obs/a  analysis/topic/other_v1, {new['at'][:10]}: {APPROVED}"]
+
+    again = tmp_path / "again.zarr"  # a copy of the copy carries the amendment, as far as it kept the key
+    del adata.obs["a"]
+    with writes(again, task=other, copy_of=copy):
+        adata.write_zarr(again, consolidate_metadata=False)
+    assert [r.get("amends") for r in records(again)] == [None]
+
+
+def test_an_amendment_needs_its_approval_and_keys_that_are_there(tmp_path, store, other):
+    with pytest.raises(ValueError, match="give both"), writes(store, task=other, amends=["obs/a"]):
+        pass
+    with pytest.raises(ValueError, match="give both"), writes(store, task=other, approved=APPROVED):
+        pass
+    with (
+        pytest.raises(ValueError, match="these are not: obs/new.*needs no approval"),
+        writes(store, task=other, amends=["obs/new"], approved=APPROVED),
+    ):
+        pass
+    copy, adata = tmp_path / "dated.zarr", ad.read_zarr(store)
+    del adata.obsm["X_pca"]
+    with (
+        pytest.raises(ValueError, match="Amended, but not in .*obsm/X_pca"),
+        writes(copy, task=other, copy_of=store, amends=["obsm/X_pca"], approved=APPROVED),
+    ):
+        adata.write_zarr(copy, consolidate_metadata=False)
+    assert len(records(store)) == 1
+
+
+def test_an_amendment_in_a_spatialdata_store(tmp_path, adata, task, other):
+    path = tmp_path / "section.zarr"
+    with writes(path, task=task):
+        spatial_store(path, adata)
+    table = zarr.open_group(str(path / "tables" / "table"), mode="a", use_consolidated=False)
+    with writes(path, task=other, amends=["tables/table/obs/a"], approved=APPROVED):
+        ad.io.write_elem(table["obs"], "a", np.arange(20)[::-1])
+    assert records(path)[-1]["amends"] == ["tables/table/obs/a"]
+    assert len(zarr.open_group(str(path), mode="r").attrs["provenance"]) == 2  # through the consolidated metadata
+
+
 def test_a_key_that_is_gone_fails_the_block(store, task):
     with pytest.raises(ValueError, match="No longer in .*obsm/X_pca.*only grow"), writes(store, task=task):
         shutil.rmtree(store / "obsm" / "X_pca")
@@ -368,6 +437,13 @@ def test_the_cell_magic(tmp_path, adata, task):
     )
     assert copied.success, copied.error_in_exec
     assert records(tmp_path / "copy.zarr") == records(path)
+
+    amended = shell.run_cell(
+        "%%writes PATH --task TASK --amends ['obs/a'] --approved 'the human, 2026-12-03, #60'\n"
+        "adata.obs['a'] = 1\nadata.write_zarr(PATH, consolidate_metadata=False)"
+    )
+    assert amended.success, amended.error_in_exec
+    assert records(path)[-1]["amends"] == ["obs/a"]
 
 
 def test_check_provenance(store):

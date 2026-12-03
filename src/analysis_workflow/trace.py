@@ -159,8 +159,11 @@ class _Walk:
             [],
         )
 
-    def maker(self, rel: Path, key: str | None) -> tuple[Path | None, str]:
-        """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did."""
+    def maker(self, rel: Path, key: str | None, consumer: Path | None = None) -> tuple[Path | None, str]:
+        """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did.
+
+        A ``consumer`` that amended the key read it as another task left it: the maker is the last other task.
+        """
         outside = (
             rel.is_absolute()
             or rel.parts[:1] == (ROOT_SOURCE_DIR,)
@@ -171,7 +174,7 @@ class _Walk:
         found = [record for record in records(self.on_disk(rel)) if key in record["keys"]] if key else []
         if not found:
             return None, SOURCE if outside else NO_RECORD
-        record = found[-1]
+        record = ([r for r in found if self.tasks.get(r["task"]) != consumer] or found)[-1]
         task = self.tasks.get(record["task"])
         return (task, "traced") if task else (None, f"{ELSEWHERE}: {record['path']} on {record['branch']}")
 
@@ -206,7 +209,7 @@ class _Walk:
                 for key in entry.get("keys") or [None]:
                     if key == "*":
                         raise ValueError(f"{task / INPUTS_FILE} declares all of {entry['path']} (`*`): {WHOLE}")
-                    maker, status = self.maker(rel, key)
+                    maker, status = self.maker(rel, key, task)
                     if maker == task:
                         continue  # what the task wrote and read back
                     if maker is None:
