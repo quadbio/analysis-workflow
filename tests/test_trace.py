@@ -235,6 +235,12 @@ def test_an_amended_key_traces_through_the_amending_task_to_its_maker(project):
     assert {e[:2] for e in edges(found)} >= {("agent_annot_v1", "agent_fix_v1"), ("agent_fix_v1", "agent_refix_v1")}
     assert ("agent_refix_v1", "agent_fix_v1") not in {e[:2] for e in edges(found)}
 
+    declare(tasks["agent_annot_v1"], [{"path": STORE, "keys": ["X", "obs/a", "obs/annot"]}])  # it read its key back
+    found = trace(main / STORE, "obs/annot", start=main)
+    assert not {("agent_fix_v1", "agent_annot_v1"), ("agent_refix_v1", "agent_annot_v1")} & {
+        e[:2] for e in edges(found)
+    }
+
     shutil.rmtree(again)  # the last amendment's task is on another branch
     assert trace(main / STORE, "obs/annot", start=main).target["status"].startswith("task not in this checkout")
 

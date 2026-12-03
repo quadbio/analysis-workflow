@@ -162,7 +162,8 @@ class _Walk:
     def maker(self, rel: Path, key: str | None, consumer: Path | None = None) -> tuple[Path | None, str]:
         """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did.
 
-        A ``consumer`` that amended the key read it as the last other task before its own last record left it.
+        A ``consumer`` that wrote the key read it as it stood at its own last record: an amendment, as the last other
+        task before it left it; its own write read back, as itself.
         """
         outside = (
             rel.is_absolute()
@@ -176,7 +177,7 @@ class _Walk:
             return None, SOURCE if outside else NO_RECORD
         own = [i for i, r in enumerate(found) if consumer and self.tasks.get(r["task"]) == consumer]
         earlier = [r for r in found[: own[-1]] if self.tasks.get(r["task"]) != consumer] if own else []
-        record = (earlier or found)[-1]
+        record = earlier[-1] if earlier else found[own[-1] if own else -1]
         task = self.tasks.get(record["task"])
         return (task, "traced") if task else (None, f"{ELSEWHERE}: {record['path']} on {record['branch']}")
 
