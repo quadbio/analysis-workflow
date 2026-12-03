@@ -279,6 +279,11 @@ def test_an_amendment_needs_its_approval_and_keys_that_are_there(tmp_path, store
     ):
         pass
     copy, adata = tmp_path / "dated.zarr", ad.read_zarr(store)
+    with (  # in a copy, a key is checked against the original
+        pytest.raises(ValueError, match=r"already in .*work\.zarr, and these are not: obs/new"),
+        writes(copy, task=other, copy_of=store, amends=["obs/new"], approved=APPROVED),
+    ):
+        pass
     del adata.obsm["X_pca"]
     with (
         pytest.raises(ValueError, match="Amended, but not in .*obsm/X_pca"),

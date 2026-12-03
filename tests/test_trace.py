@@ -221,7 +221,13 @@ def test_an_amended_key_traces_through_the_amending_task_to_its_maker(project):
     assert found.target["task"].endswith("agent_fix_v1")
     assert ("agent_annot_v1", "agent_fix_v1", ((STORE, "obs/annot"),)) in edges(found)
 
-    again = new_task(main / "analysis" / "ds" / "topic" / "agent_refix_v1", "000000ff")  # a second amendment
+    with writes(main / STORE, task=fix, amends=["obs/annot"], approved="the human, 2026-12-03, #60"):  # once more
+        ad.io.write_elem(obs, "annot", np.array(["y2"] * 6, dtype=object))
+    assert ("agent_annot_v1", "agent_fix_v1", ((STORE, "obs/annot"),)) in edges(
+        trace(main / STORE, "obs/annot", start=main)
+    )
+
+    again = new_task(main / "analysis" / "ds" / "topic" / "agent_refix_v1", "000000ff")  # another task's amendment
     with writes(main / STORE, task=again, amends=["obs/annot"], approved="the human, 2026-12-04, #60"):
         ad.io.write_elem(obs, "annot", np.array(["z"] * 6, dtype=object))
     declare(again, [{"path": STORE, "keys": ["obs/annot"]}])
