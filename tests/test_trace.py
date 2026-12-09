@@ -407,3 +407,22 @@ def test_a_task_ends_with_its_last_commit(samples, git):
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "fig", cwd=main)
     found = trace(main / FIGURE, start=main)
     assert found.warnings == [] and len(next(iter(found.edges))["artifacts"]) == 2
+
+
+def test_a_task_does_not_end_with_its_records(samples):
+    """Which stores a trace reads depends on its path: the task's own records would make its end depend on it too."""
+    main, tasks = samples
+    own = main / "data" / "ds" / "processed" / "own.zarr"
+    ad.AnnData(obs=pd.DataFrame({"c": [1]}, index=["x"])).write_zarr(own, consolidate_metadata=False)
+    credit(own, ["obs/c"], task=tasks["human_fig_v1"], at=datetime.datetime(2026, 3, 1), yes=True)
+    declare(
+        tasks["human_fig_v1"],
+        [
+            {"path": "data/ds/processed/own.zarr", "keys": ["obs/c"]},  # read back: its record is read
+            {"path": "data/ds/processed/samples/s*.zarr", "keys": ["obs/a"]},
+        ],
+    )
+    found = trace(main / FIGURE, start=main)
+    assert [(w["path"], w["task_end"]) for w in found.warnings] == [
+        ("data/ds/processed/samples/s2.zarr", "2026-01-01T00:00:00+00:00")
+    ]

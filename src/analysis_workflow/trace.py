@@ -223,11 +223,11 @@ class _Walk:
     def end(self, task: Path) -> datetime.datetime | None:
         """When ``task`` ended, by the last trace of its work; None if it left none.
 
-        The latest of: its newest record in the stores this walk has read; the last change to a file in its
-        `outputs/` or `figures/`; its last commit; and its directory's last change on the main branch, its last merge.
+        The latest of: the last change to a file in its `outputs/` or `figures/`; its last commit; and its
+        directory's last change on the main branch, its last merge. Its records are not read: which stores a trace
+        reads depends on the path it takes.
         """
-        identity = task_id(self.on_disk(task))
-        times = [_utc(r["at"]) for found in self._records.values() for r in found if r["task"] == identity]
+        times = []
         for root in self.roots:
             for name in ("outputs", "figures"):
                 for directory, _, files in os.walk(root / task / name):
@@ -247,31 +247,27 @@ class _Walk:
         A pattern stands for each store or file it matches. What came to exist after the task ended gets a warning:
         a named input is kept, a matched one dropped.
         """
-        found = []
+        end, kept = self.end(task), []
         for entry in inputs:
             rel = self.relative(entry["path"])
             wanted = [k for k in entry.get("keys") or [None] if k != "*"]
             matched = [] if self.on_disk(rel).exists() else [self.relative(m) for m in self.matches(rel)]
             for path in matched or [rel]:
-                found.append((path, wanted, bool(matched), {k: self.existed(task, path, k) for k in wanted}))
-        end = self.end(task)  # once the stores it read are, for its own records among theirs
-        kept = []
-        for path, wanted, matched, existed in found:
-            late = {k: t for k, t in existed.items() if t is not None and end is not None and _after(t, end)}
-            if late:
-                self.trace.warnings.append(
-                    {
-                        "task": str(task),
-                        "path": str(path),
-                        **({"keys": sorted(late)} if None not in late else {}),
-                        "existed_from": max(late.values()).isoformat(),
-                        "task_end": end.isoformat(),
-                        "input": "matched" if matched else "named",
-                        "action": "dropped" if matched else "kept",
-                    }
-                )
-            if not (late and matched):
-                kept.append((path, wanted))
+                existed = {k: t for k in wanted if (t := self.existed(task, path, k)) is not None}
+                if late := {k: t for k, t in existed.items() if end is not None and _after(t, end)}:
+                    self.trace.warnings.append(
+                        {
+                            "task": str(task),
+                            "path": str(path),
+                            **({"keys": sorted(late)} if None not in late else {}),
+                            "existed_from": max(late.values()).isoformat(),
+                            "task_end": end.isoformat(),
+                            "input": "matched" if matched else "named",
+                            "action": "dropped" if matched else "kept",
+                        }
+                    )
+                if not (late and matched):
+                    kept.append((path, wanted))
         return kept
 
     def node(self, task: Path) -> dict:

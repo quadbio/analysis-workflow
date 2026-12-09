@@ -22,7 +22,7 @@ One artifact per report: a key in a store, or a file.
    tasks without declared inputs, say which, offer to run the `declare-inputs` skill on them, and stop: a trace is
    only as complete as the declarations it follows.
 
-   A task can only have read what existed before it ended (its last record, output, commit or merge). An input
+   A task can only have read what existed before it ended (its last output, commit or merge). An input
    that came to exist later is in `warnings`: one the task named is kept, one a pattern matched is dropped.
 2. Read the README of each task on the path for its opening sentence.
 3. Write the report in exactly this form.
