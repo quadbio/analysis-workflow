@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from analysis_workflow import commit_adata, credit, writes
 from analysis_workflow.cli import app
-from analysis_workflow.trace import declared, missing_inputs, trace
+from analysis_workflow.trace import declared, late_inputs, missing_inputs, trace
 
 STORE = "data/ds/processed/working/a.zarr"
 RAW = "data/ds/raw/counts.h5ad"
@@ -270,7 +270,13 @@ def test_trace_command(project, monkeypatch):
     result = CliRunner().invoke(app, ["trace", STORE, "obs/annot"])
     assert result.exit_code == 0, result.output
     found = json.loads(result.output)
-    assert found["target"]["key"] == "obs/annot" and set(found) == {"target", "tasks", "edges", "undeclared"}
+    assert found["target"]["key"] == "obs/annot" and set(found) == {
+        "target",
+        "tasks",
+        "edges",
+        "undeclared",
+        "warnings",
+    }
 
 
 def test_a_glob_names_the_stores_a_loop_read(project, tmp_path_factory):
@@ -324,3 +330,99 @@ def test_check_inputs(project, monkeypatch):
     assert "2 item(s)" in report
     only = CliRunner().invoke(app, ["check", "inputs", str(tasks["agent_build_v1"])]).output
     assert "Clean." in only and os.sep not in only.split("Clean.")[0].replace("[", "")
+
+
+def ended(task, day):
+    """Date the task's one output, so that the task ended on ``day``."""
+    stamp = datetime.datetime.fromisoformat(day).replace(tzinfo=datetime.UTC).timestamp()
+    for output in (task / "outputs").iterdir():
+        os.utime(output, (stamp, stamp))
+
+
+@pytest.fixture
+def samples(project):
+    """Two per-sample stores credited to the annotating task: s1 before the figure task ended, s2 after it."""
+    main, tasks = project
+    where = main / "data" / "ds" / "processed" / "samples"
+    for n, at in ((1, datetime.datetime(2025, 12, 1)), (2, datetime.datetime(2026, 2, 1))):
+        ad.AnnData(obs=pd.DataFrame({"a": [1]}, index=["x"])).write_zarr(
+            where / f"s{n}.zarr", consolidate_metadata=False
+        )
+        credit(where / f"s{n}.zarr", ["obs/a"], task=tasks["agent_annot_v1"], at=at, yes=True)
+    ended(tasks["human_fig_v1"], "2026-01-01")
+    return main, tasks
+
+
+def test_a_glob_traces_each_store_it_matches_to_its_writer(samples):
+    """A pattern stands for the stores it matches; one written after the task ended is dropped, with a warning."""
+    main, tasks = samples
+    declare(tasks["human_fig_v1"], [{"path": "data/ds/processed/samples/s*.zarr", "keys": ["obs/a"]}])
+    found = trace(main / FIGURE, start=main)
+    assert ("agent_annot_v1", "human_fig_v1", (("data/ds/processed/samples/s1.zarr", "obs/a"),)) in edges(found)
+    assert found.tasks["analysis/ds/topic/human_fig_v1"]["consumed"] == []
+    assert found.warnings == [
+        {
+            "task": "analysis/ds/topic/human_fig_v1",
+            "path": "data/ds/processed/samples/s2.zarr",
+            "keys": ["obs/a"],
+            "existed_from": "2026-02-01T00:00:00+00:00",
+            "task_end": "2026-01-01T00:00:00+00:00",
+            "input": "matched",
+            "action": "dropped",
+        }
+    ]
+    assert late_inputs(tasks["human_fig_v1"]) == [
+        "data/ds/processed/samples/s2.zarr: obs/a exists from 2026-02-01T00:00:00+00:00, after the task ended "
+        "(2026-01-01T00:00:00+00:00); matched, so dropped"
+    ]
+
+
+def test_a_named_input_after_the_task_ended_is_kept(samples, monkeypatch):
+    main, tasks = samples
+    (tasks["agent_annot_v1"] / "README.md").write_text("# agent_annot_v1\n\n**Date:** 2026-03-01\n**Id:** 00000002\n")
+    declare(tasks["human_fig_v1"], [{"path": "data/ds/processed/samples/s2.zarr", "keys": ["obs/a"]}, {"path": LABELS}])
+    found = trace(main / FIGURE, start=main)
+    assert (
+        "agent_annot_v1",
+        "human_fig_v1",
+        ((LABELS,), ("data/ds/processed/samples/s2.zarr", "obs/a")),
+    ) in edges(found)
+    assert [(w["path"], w["existed_from"], w["action"]) for w in found.warnings] == [
+        (LABELS, "2026-03-01", "kept"),  # another task's file: from the day that task started
+        ("data/ds/processed/samples/s2.zarr", "2026-02-01T00:00:00+00:00", "kept"),
+    ]
+
+    monkeypatch.chdir(main)
+    report = CliRunner().invoke(app, ["check", "inputs", str(tasks["human_fig_v1"])]).output
+    assert "[after the task ended]   2 found" in report and "2 item(s)" in report
+    result = CliRunner().invoke(app, ["trace", FIGURE])
+    assert result.exit_code == 0 and len(json.loads(result.stdout)["warnings"]) == 2
+
+
+def test_a_task_ends_with_its_last_commit(samples, git):
+    """A commit, or the merge of the task's PR, after its last output moves its end: s2 then existed before."""
+    main, tasks = samples
+    declare(tasks["human_fig_v1"], [{"path": "data/ds/processed/samples/s*.zarr", "keys": ["obs/a"]}])
+    git("-c", "user.name=t", "-c", "user.email=t@t", "add", "analysis/ds/topic/human_fig_v1", cwd=main)
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "fig", cwd=main)
+    found = trace(main / FIGURE, start=main)
+    assert found.warnings == [] and len(next(iter(found.edges))["artifacts"]) == 2
+
+
+def test_a_task_does_not_end_with_its_records(samples):
+    """Which stores a trace reads depends on its path: the task's own records would make its end depend on it too."""
+    main, tasks = samples
+    own = main / "data" / "ds" / "processed" / "own.zarr"
+    ad.AnnData(obs=pd.DataFrame({"c": [1]}, index=["x"])).write_zarr(own, consolidate_metadata=False)
+    credit(own, ["obs/c"], task=tasks["human_fig_v1"], at=datetime.datetime(2026, 3, 1), yes=True)
+    declare(
+        tasks["human_fig_v1"],
+        [
+            {"path": "data/ds/processed/own.zarr", "keys": ["obs/c"]},  # read back: its record is read
+            {"path": "data/ds/processed/samples/s*.zarr", "keys": ["obs/a"]},
+        ],
+    )
+    found = trace(main / FIGURE, start=main)
+    assert [(w["path"], w["task_end"]) for w in found.warnings] == [
+        ("data/ds/processed/samples/s2.zarr", "2026-01-01T00:00:00+00:00")
+    ]

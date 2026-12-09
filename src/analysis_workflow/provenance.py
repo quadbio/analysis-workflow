@@ -76,7 +76,8 @@ def keys(path) -> set[str]:
     """The keys of the store at ``path``, read from its metadata; empty for anything that is not a store.
 
     AnnData, as a Zarr store or an ``.h5ad`` file (symlinks resolved): ``<slot>/<key>``, ``X`` and ``raw``.
-    SpatialData: ``<kind>/<element>``, and each table's keys as ``tables/<name>/<slot>/<key>``.
+    SpatialData: ``<kind>/<element>``, each table's keys as ``tables/<name>/<slot>/<key>``, and the root attributes
+    as ``attrs/<key>``, but for the package's own and the records.
     """
     if Path(path).suffix == ".h5ad" and Path(path).resolve().is_file():
         import h5py  # anndata's own dependency
@@ -88,7 +89,8 @@ def keys(path) -> set[str]:
         return _anndata_keys(_root(path))
     if kind != "spatialdata":
         return set()
-    root, found = _root(path), set()
+    root = _root(path)
+    found = {f"attrs/{name}" for name in root.attrs if name not in ("spatialdata_attrs", KEY)}
     for element_kind in ELEMENT_KINDS:
         for name in root[element_kind] if element_kind in root else ():
             found.add(f"{element_kind}/{name}")

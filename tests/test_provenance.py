@@ -300,6 +300,12 @@ def test_spatialdata_layout(tmp_path, adata, task, other):
         shutil.rmtree(copy / "shapes" / "nuclei")
     assert [r["path"] for r in records(copy)] == ["analysis/topic/demo_v1"]
 
+    with writes(path, task=other):  # a root attribute, such as thresholds later tasks read, is a key too
+        zarr.open_group(str(path), mode="a", use_consolidated=False).attrs["roi_filtering"] = {"min_cells": 10}
+    assert records(path)[-1]["keys"] == ["attrs/roi_filtering"] and "attrs/provenance" not in keys(path)
+    with pytest.raises(ValueError, match="No longer in .*attrs/roi_filtering"), writes(path, task=other):
+        del zarr.open_group(str(path), mode="a", use_consolidated=False).attrs["roi_filtering"]
+
 
 def test_after_a_block_a_spatialdata_store_lists_everything_on_disk(tmp_path, adata, task):
     """SpatialData finds elements through the consolidated metadata: one written past it is listed after the block."""
