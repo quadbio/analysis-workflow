@@ -7,12 +7,19 @@ and each of those is traced the same way, down to data that no task made.
 The result is a graph of tasks. An edge runs from a task to one that consumed what it made, and lists those
 artifacts. What a task consumed that no task made stays with that task, marked with why the trace ends there. An
 artifact is written as an entry of ``inputs.yaml`` is: ``{"path": ...}``, with the ``"keys"`` of a store.
+
+An entry names a store or file by its path (a named input) or, as an exception, by a pattern, which stands for each
+store or file it matches on disk (a matched input). Each is held to one rule: a task can only have read what existed
+before it ended. A key existed from the time its record gives; another task's file at the earliest from the day that
+task started. A named input that breaks the rule is kept, a matched one is dropped, each with a warning.
 """
 
+import datetime
 import glob
 import json
 import os
 import re
+import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -28,7 +35,7 @@ from analysis_workflow.paths import (
     task_field,
     task_id,
 )
-from analysis_workflow.provenance import keys, records
+from analysis_workflow.provenance import TIME, keys, records
 
 TASK_DIR = re.compile(r".+_v\d+")
 
@@ -76,6 +83,23 @@ SOURCE, NO_RECORD = "source", "no record"
 ELSEWHERE = "task not in this checkout"
 
 
+def _utc(at: str) -> datetime.datetime:
+    return datetime.datetime.strptime(at, TIME).replace(tzinfo=datetime.UTC)
+
+
+def _start(task: Path) -> datetime.date | None:
+    """The day a task started, from its README's `Date`; None when it gives none."""
+    try:
+        return datetime.date.fromisoformat((task_field(task, "Date") or "")[:10])
+    except ValueError:
+        return None
+
+
+def _after(existed: datetime.date, end: datetime.datetime) -> bool:
+    """Whether what existed from ``existed`` came after ``end``; a day only once that day is over."""
+    return existed > end if isinstance(existed, datetime.datetime) else existed > end.date()
+
+
 def _add(entries: list[dict], path: Path, key: str | None, **fields) -> None:
     """Add ``path``, with ``key`` for a store, to ``entries``, beside an entry of the same path and fields."""
     entry = next((e for e in entries if e["path"] == str(path) and all(e.get(f) == v for f, v in fields.items())), None)
@@ -94,13 +118,16 @@ class Trace:
     ``tasks`` are the tasks on its path, by directory: their id, author and date, what they ``made`` on the path and
     what they ``consumed`` that no task made. ``edges`` run from a task to one that consumed what it made, with
     those ``artifacts``. ``undeclared`` are the tasks whose ``inputs.yaml`` lists no inputs yet; the trace stops at
-    each.
+    each. ``warnings`` are the inputs that came to exist after the ``task`` that declares them ended: from when it
+    existed (``existed_from``), when the task ended (``task_end``), whether the ``input`` was named or matched by a
+    pattern, and the ``action``: a named input is kept, a matched one dropped.
     """
 
     target: dict = field(default_factory=dict)
     tasks: dict[str, dict] = field(default_factory=dict)
     edges: list[dict] = field(default_factory=list)
     undeclared: list[str] = field(default_factory=list)
+    warnings: list[dict] = field(default_factory=list)
 
     def as_json(self) -> str:
         """The whole trace."""
@@ -122,6 +149,7 @@ class _Walk:
                         "`analysis-workflow new` gives each task its own."
                     )
         self.trace = Trace()
+        self._records: dict[Path, list[dict]] = {}
 
     def relative(self, path: str | Path) -> Path:
         """``path`` relative to the repo when it is inside one of its checkouts; else absolute.
@@ -159,6 +187,13 @@ class _Walk:
             [],
         )
 
+    def record(self, rel: Path, key: str) -> dict | None:
+        """The record of the store ``rel`` that covers ``key``; None if none does. Each store is read once."""
+        path = self.on_disk(rel)
+        if path not in self._records:
+            self._records[path] = records(path)
+        return next((record for record in reversed(self._records[path]) if key in record["keys"]), None)
+
     def maker(self, rel: Path, key: str | None) -> tuple[Path | None, str]:
         """The task that made ``rel``, or the key ``key`` of the store ``rel``; else None and why no task did."""
         outside = (
@@ -168,12 +203,76 @@ class _Walk:
         )
         if key is None and (task := owner(rel)) is not None:
             return task, "traced"
-        found = [record for record in records(self.on_disk(rel)) if key in record["keys"]] if key else []
-        if not found:
+        if (record := key and self.record(rel, key)) is None:
             return None, SOURCE if outside else NO_RECORD
-        record = found[-1]
         task = self.tasks.get(record["task"])
         return (task, "traced") if task else (None, f"{ELSEWHERE}: {record['path']} on {record['branch']}")
+
+    def existed(self, task: Path, rel: Path, key: str | None) -> datetime.date | None:
+        """From when the input ``rel`` of ``task``, or its key ``key``, existed; None if unknown or ``task`` made it.
+
+        A key from its record's time; another task's file from the day that task started, as it may have been
+        rewritten since.
+        """
+        if key is not None:
+            record = self.record(rel, key)
+            return None if record is None or record["task"] == task_id(self.on_disk(task)) else _utc(record["at"])
+        maker = owner(rel)
+        return None if maker is None or maker == task else _start(self.on_disk(maker))
+
+    def end(self, task: Path) -> datetime.datetime | None:
+        """When ``task`` ended, by the last trace of its work; None if it left none.
+
+        The latest of: its newest record in the stores this walk has read; the last change to a file in its
+        `outputs/` or `figures/`; its last commit; and its directory's last change on the main branch, its last merge.
+        """
+        identity = task_id(self.on_disk(task))
+        times = [_utc(r["at"]) for found in self._records.values() for r in found if r["task"] == identity]
+        for root in self.roots:
+            for name in ("outputs", "figures"):
+                for directory, _, files in os.walk(root / task / name):
+                    times += [
+                        datetime.datetime.fromtimestamp(os.lstat(Path(directory, f)).st_mtime, datetime.UTC)
+                        for f in files
+                    ]
+            for first_parent in ([], ["--first-parent"]):
+                log = ["git", "-C", str(root), "log", "-1", *first_parent, "--format=%ct", "--", str(task)]
+                if at := subprocess.run(log, capture_output=True, text=True).stdout.strip():
+                    times.append(datetime.datetime.fromtimestamp(int(at), datetime.UTC))
+        return max(times, default=None)
+
+    def read(self, task: Path, inputs: list[dict]) -> list[tuple[Path, list[str | None]]]:
+        """What ``task`` read, by its declared ``inputs``: each store or file, with the keys read from it.
+
+        A pattern stands for each store or file it matches. What came to exist after the task ended gets a warning:
+        a named input is kept, a matched one dropped.
+        """
+        found = []
+        for entry in inputs:
+            rel = self.relative(entry["path"])
+            wanted = [k for k in entry.get("keys") or [None] if k != "*"]
+            matched = [] if self.on_disk(rel).exists() else [self.relative(m) for m in self.matches(rel)]
+            for path in matched or [rel]:
+                found.append((path, wanted, bool(matched), {k: self.existed(task, path, k) for k in wanted}))
+        end = self.end(task)  # once the stores it read are, for its own records among theirs
+        kept = []
+        for path, wanted, matched, existed in found:
+            late = {k: t for k, t in existed.items() if t is not None and end is not None and _after(t, end)}
+            if late:
+                self.trace.warnings.append(
+                    {
+                        "task": str(task),
+                        "path": str(path),
+                        **({"keys": sorted(late)} if None not in late else {}),
+                        "existed_from": max(late.values()).isoformat(),
+                        "task_end": end.isoformat(),
+                        "input": "matched" if matched else "named",
+                        "action": "dropped" if matched else "kept",
+                    }
+                )
+            if not (late and matched):
+                kept.append((path, wanted))
+        return kept
 
     def node(self, task: Path) -> dict:
         where = self.on_disk(task)
@@ -201,11 +300,10 @@ class _Walk:
             if inputs is None:
                 self.trace.undeclared.append(str(task))
                 continue
-            for entry in inputs:
-                rel = self.relative(entry["path"])
-                for key in entry.get("keys") or [None]:
-                    if key == "*":
-                        raise ValueError(f"{task / INPUTS_FILE} declares all of {entry['path']} (`*`): {WHOLE}")
+            if whole := next((e for e in inputs if "*" in (e.get("keys") or ())), None):
+                raise ValueError(f"{task / INPUTS_FILE} declares all of {whole['path']} (`*`): {WHOLE}")
+            for rel, wanted in self.read(task, inputs):
+                for key in wanted:
                     maker, status = self.maker(rel, key)
                     if maker == task:
                         continue  # what the task wrote and read back
@@ -231,6 +329,7 @@ class _Walk:
         self.trace.tasks = dict(sorted(self.trace.tasks.items()))
         self.trace.edges.sort(key=lambda e: (e["source"], e["target"]))
         self.trace.undeclared.sort()
+        self.trace.warnings.sort(key=lambda w: (w["task"], w["path"]))
 
 
 #: Why a whole store is not an input: what a task used is the keys it read.
@@ -288,3 +387,19 @@ def missing_inputs(task: Path) -> list[str]:
                 missing += [f"{name}: {k}" for k in sorted(wanted - keys(path) - {"*"})]
             missing += [f"{entry['path']}: `*`, all of it; {WHOLE}"] if "*" in wanted else []
     return missing
+
+
+def late_inputs(task: Path) -> list[str]:
+    """The declared inputs of ``task`` that came to exist after it ended, each with what the trace does with it."""
+    walk = _Walk(task)
+    walk.read(walk.relative(task), declared(task) or [])
+    return [said(w) for w in walk.trace.warnings]
+
+
+def said(warning: dict) -> str:
+    """A warning of a trace, in a line."""
+    keys = f": {', '.join(warning['keys'])}" if "keys" in warning else ""
+    return (
+        f"{warning['path']}{keys} exists from {warning['existed_from']}, after the task ended ({warning['task_end']}); "
+        f"{warning['input']}, so {warning['action']}"
+    )

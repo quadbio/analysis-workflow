@@ -21,6 +21,9 @@ One artifact per report: a key in a store, or a file.
    it consumed that no task made; and an edge per pair of tasks, listing what one took from the other. If it names
    tasks without declared inputs, say which, offer to run the `declare-inputs` skill on them, and stop: a trace is
    only as complete as the declarations it follows.
+
+   A task can only have read what existed before it ended (its last record, output, commit or merge). An input
+   that came to exist later is in `warnings`: one the task named is kept, one a pattern matched is dropped.
 2. Read the README of each task on the path for its opening sentence.
 3. Write the report in exactly this form.
 
@@ -35,6 +38,7 @@ One artifact per report: a key in a store, or a file.
 
    Source data: <files under data/<dataset>/raw/, data/<dataset>/resources/ or the root resources/, or outside the repo>
    No record: <artifacts on the path that no record covers, or "none">
+   After the task ended: <each warning: the input, the task that declares it, kept or dropped; or "none">
    ```
 
 4. Print the report, and save it where the human says if they name a path.

@@ -24,7 +24,7 @@ from analysis_workflow.paths import (
     main_checkout,
 )
 from analysis_workflow.provenance import records, uncovered
-from analysis_workflow.trace import declared, missing_inputs, task_dirs, trace
+from analysis_workflow.trace import declared, late_inputs, missing_inputs, said, task_dirs, trace
 
 app = typer.Typer(no_args_is_help=True)
 check = typer.Typer(no_args_is_help=True)
@@ -255,10 +255,11 @@ def provenance(store: Path = typer.Argument(..., help="An AnnData or SpatialData
 def inputs(
     tasks: list[Path] = typer.Argument(None, help="Task directories; by default every task of this checkout."),
 ) -> None:
-    """Report tasks that have no `inputs.yaml`, or whose list names something that is not there."""
+    """Report tasks that have no `inputs.yaml`, or whose list names something that is not there or came after them."""
     found = [t.resolve() for t in tasks] if tasks else task_dirs(checkout(Path.cwd()))
     undeclared = [t for t in found if declared(t) is None]
     missing = [(t, what) for t in found for what in missing_inputs(t)]
+    late = [(t, what) for t in found for what in late_inputs(t)]
 
     typer.echo(f"[inputs not declared]     {len(undeclared)} found")
     for task in undeclared:
@@ -266,8 +267,11 @@ def inputs(
     typer.echo(f"\n[declared, but not there] {len(missing)} found")
     for task, what in missing:
         typer.echo(f"  {task.name}: {what}")
+    typer.echo(f"\n[after the task ended]   {len(late)} found")
+    for task, what in late:
+        typer.echo(f"  {task.name}: {what}")
 
-    problems = len(undeclared) + len(missing)
+    problems = len(undeclared) + len(missing) + len(late)
     typer.echo(f"\n{problems} item(s) for the `declare-inputs` skill." if problems else "\nClean.")
 
 
@@ -287,4 +291,6 @@ def trace_command(
         for task in found.undeclared:
             typer.echo(f"  {task}", err=True)
         raise typer.Exit(1)
+    for warning in found.warnings:
+        typer.echo(f"{warning['task']}: {said(warning)}", err=True)
     typer.echo(found.as_json())
