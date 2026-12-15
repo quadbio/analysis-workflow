@@ -17,7 +17,6 @@ PreToolUse hook (Edit|Write|NotebookEdit): exit 2 blocks the call and shows stde
 Standard library only: it runs on whatever `python3` is on PATH.
 """
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -33,6 +32,7 @@ from _repo import (
     manifest_arg,
     nearest_manifest,
     pixi_calls,
+    run,
 )
 
 # Code that runs. Prose may legitimately quote any of these paths.
@@ -78,9 +78,8 @@ def _rules(repo: str) -> list[tuple[re.Pattern, str, str]]:
     ]
 
 
-def main() -> int:
-    """Read the hook payload from stdin; return the exit code."""
-    payload = json.load(sys.stdin)
+def main(payload: dict) -> int:
+    """Check the call in the hook payload; return the exit code."""
     tool_input = payload.get("tool_input", {})
     file_path = Path(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
     if "analysis" not in file_path.parts or file_path.suffix not in CODE_SUFFIXES:
@@ -111,9 +110,9 @@ def main() -> int:
     print(f"Refused: {file_path.name} would contain {', and '.join(what for what, _ in hits)}.", file=sys.stderr)
     for _, fix in hits:
         print(f"  -> {fix}", file=sys.stderr)
-    print(f"See the analysis-workflow skill (task outputs). {how_to_lift('paths')}", file=sys.stderr)
+    print(f"See the analysis-workflow skill (task outputs). {how_to_lift('paths', payload)}", file=sys.stderr)
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run(main))
