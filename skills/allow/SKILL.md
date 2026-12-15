@@ -2,7 +2,7 @@
 name: allow
 description: >-
   Lift one guard hook of the analysis-workflow conventions for this session. Only the human runs it, by typing
-  `/analysis-workflow:allow <guard>` after a guard refused something they want done.
+  `/analysis-workflow:allow` followed by the guard's name, after a guard refused something they want done.
 disable-model-invocation: true
 argument-hint: <guard>
 ---
