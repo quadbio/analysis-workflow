@@ -1,4 +1,4 @@
-"""The repository a hook acts on, and whether it has adopted the plugin.
+"""The repository a hook acts on, whether it has adopted the plugin, and which agent is asking.
 
 The hooks act only in a checkout whose committed `.claude/settings.json` enables `analysis-workflow`, so the
 plugin can be enabled for a user (which the skill's repo set-up needs) without touching their other repos.
@@ -7,10 +7,14 @@ Standard library only: it runs on whatever `python3` is on PATH.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shlex
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 PLUGIN = "analysis-workflow"
@@ -18,6 +22,49 @@ PLUGIN = "analysis-workflow"
 #: The guards the human can lift for a session, by the name they type after `/analysis-workflow:allow`.
 GUARDS = ("layout", "paths", "pixi", "shared-writes")
 ALLOW = f"{PLUGIN}:allow"
+
+
+#: Antigravity's names for the tool arguments the guards read; its file tools come in two generations.
+AGY_ARGUMENTS = {
+    "CommandLine": "command",
+    "Path": "file_path", "TargetFile": "file_path",
+    "Content": "content", "CodeContent": "content",
+    "Target": "old_string", "TargetContent": "old_string",
+    "Replacement": "new_string", "ReplacementContent": "new_string",
+    "AllowMultiple": "replace_all",
+}  # fmt: skip
+
+
+def from_agy(payload: dict) -> dict:
+    """An Antigravity payload in Claude Code's shape."""
+    args = (payload.get("toolCall") or {}).get("args") or {}
+    cwd = Path(payload.get("cwd") or ".") / (args.get("Cwd") or "")
+    tool_input = {AGY_ARGUMENTS[name]: value for name, value in args.items() if name in AGY_ARGUMENTS}
+    if "file_path" in tool_input:  # the hook itself runs in the plugin's directory
+        tool_input["file_path"] = str(cwd / tool_input["file_path"])
+    return {
+        "agent": "agy",
+        "hook_event_name": payload["hookEventName"],
+        "stop_hook_active": payload.get("continuationActive"),
+        "cwd": str(cwd),
+        "tool_input": tool_input,
+    }
+
+
+def run(guard: Callable[[dict], int]) -> int:
+    """Run a guard on the payload from stdin and answer the agent that asked; return the exit code.
+
+    A guard reads Claude Code's payload and blocks with exit code 2, its reason on stderr. Antigravity lets a call
+    through when a hook exits non-zero, and takes the decision as JSON on stdout.
+    """
+    payload = json.load(sys.stdin)
+    if "hookEventName" not in payload:
+        return guard(payload)
+    with contextlib.redirect_stderr(io.StringIO()) as reason:
+        blocked = guard(from_agy(payload)) == 2
+    decision = "continue" if payload["hookEventName"] == "Stop" else "deny"
+    print(json.dumps({"decision": decision, "reason": reason.getvalue()} if blocked else {}))
+    return 0
 
 
 def marker(payload: dict) -> Path | None:
@@ -34,8 +81,10 @@ def lifted(payload: dict) -> list[str]:
         return []
 
 
-def how_to_lift(guard: str) -> str:
+def how_to_lift(guard: str, payload: dict) -> str:
     """The last line of a guard's refusal."""
+    if payload.get("agent") == "agy":  # it has no event that only a command the human typed fires
+        return "This guard cannot be lifted in Antigravity: if the human wants this done, they do it themselves."
     return f"Only the human can lift this guard, for this session, by typing `/{ALLOW} {guard}`."
 
 

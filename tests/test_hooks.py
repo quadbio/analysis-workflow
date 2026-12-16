@@ -483,6 +483,74 @@ def refused(repo, pixi_worktree):
     }
 
 
+def agy(hook: str, event: str, cwd: Path, name: str = "", **args) -> dict:
+    """Antigravity's payload in, its decision out; it ignores a hook that exits non-zero or prints no JSON."""
+    payload = {"hookEventName": event, "cwd": str(cwd), "conversationId": "s1"}
+    payload |= {"toolCall": {"name": name, "args": args}} if name else {"continuationActive": False}
+    done = result(hook, payload)
+    assert (done.returncode, done.stderr) == (0, "")
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("guard", ["layout", "paths", "pixi", "shared-writes"])
+def test_agy_is_refused_what_claude_is(refused, plugin_data, repo, guard):
+    _, worktree = repo
+    hook, call = refused[guard]
+    given = call["tool_input"]
+    if "command" in given:
+        calls = [("run_command", {"CommandLine": given["command"]})]
+    else:
+        relative = str(Path(given["file_path"]).relative_to(worktree))
+        calls = [
+            ("write_file", {"Path": given["file_path"], "Content": given["content"]}),
+            ("write_file", {"Path": relative, "Content": given["content"]}),
+            ("write_to_file", {"TargetFile": given["file_path"], "CodeContent": given["content"]}),
+            ("edit_file", {"Path": given["file_path"], "Target": "y", "Replacement": given["content"]}),
+        ]
+    allow(guard, worktree)  # lifts it for Claude's session only
+    for name, args in calls:
+        answer = agy(hook, "PreToolUse", worktree, name, **args)
+        assert answer["decision"] == "deny", (name, args)
+        assert "cannot be lifted in Antigravity" in answer["reason"]
+
+
+def test_agy_is_allowed_what_claude_is(repo, pixi_worktree):
+    _, worktree = repo
+    script = worktree / "analysis" / "topic" / "demo_v1" / "scripts" / "01_step.py"
+    for hook in ("guard_task_layout.py", "guard_task_paths.py"):
+        assert agy(hook, "PreToolUse", worktree, "write_file", Path=str(script), Content="x = 1") == {}
+    for hook in ("guard_worktree_pixi.py", "guard_shared_writes.py"):
+        assert agy(hook, "PreToolUse", worktree, "run_command", CommandLine="cp a b; pixi list") == {}
+
+
+def test_agy_command_runs_in_its_own_directory(pixi_worktree):
+    call = {"name": "run_command", "CommandLine": "pixi install"}
+    assert agy("guard_worktree_pixi.py", "PreToolUse", pixi_worktree, **call)["decision"] == "deny"
+    assert agy("guard_worktree_pixi.py", "PreToolUse", pixi_worktree, Cwd="analysis/bench_v1", **call) == {}
+    elsewhere = pixi_worktree.parents[3]
+    assert agy("guard_worktree_pixi.py", "PreToolUse", elsewhere, Cwd=str(pixi_worktree), **call)["decision"] == "deny"
+
+
+def test_agy_layout_checks_the_readme_an_edit_would_leave(repo):
+    _, worktree = repo
+    path = worktree / "analysis" / "topic" / "demo_v1" / "README.md"
+    path.write_text(readme())
+    edit = {"name": "edit_file", "Path": str(path)}
+    layout = "guard_task_layout.py"
+    assert agy(layout, "PreToolUse", worktree, Target="## Jobs", Replacement="", **edit)["decision"] == "deny"
+    assert agy(layout, "PreToolUse", worktree, Target="None.", Replacement="None.", **edit) == {}
+
+
+def test_agy_is_kept_working_at_stop_once(repo):
+    _, worktree = repo
+    assert agy("guard_task_layout.py", "Stop", worktree) == {}
+    (worktree / "analysis" / "topic" / "demo_v1" / "HANDOFF.md").write_text("x")
+    answer = agy("guard_task_layout.py", "Stop", worktree)
+    assert answer["decision"] == "continue" and "HANDOFF.md" in answer["reason"]
+    again = {"hookEventName": "Stop", "cwd": str(worktree), "continuationActive": True}
+    assert json.loads(result("guard_task_layout.py", again).stdout) == {}
+
+
 def allow(guard: str, cwd: Path, command: str = "analysis-workflow:allow") -> subprocess.CompletedProcess:
     """The human types `/<command> <guard>` in session `s1`."""
     payload = {"hook_event_name": "UserPromptExpansion", "command_name": command, "command_args": guard}

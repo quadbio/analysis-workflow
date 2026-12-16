@@ -23,7 +23,6 @@ Standard library only: it runs on whatever `python3` is on PATH.
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -39,6 +38,7 @@ from _repo import (
     lifted,
     manifest_arg,
     nearest_manifest,
+    run,
     shell_calls,
 )
 
@@ -83,9 +83,8 @@ def _in_adopted_repo(directory: Path) -> bool:
     return found is not None and adopted(found[0])
 
 
-def main() -> int:
-    """Read the hook payload from stdin; return the exit code."""
-    payload = json.load(sys.stdin)
+def main(payload: dict) -> int:
+    """Check the call in the hook payload; return the exit code."""
     command = payload.get("tool_input", {}).get("command", "")
     cwd = Path(payload.get("cwd") or ".").resolve()
 
@@ -117,7 +116,7 @@ def main() -> int:
             "  - to change the environment: lock and install it in a temporary checkout beside the main one\n"
             "    (skill, Environments); the main checkout's environment is installed only by the human, or by a\n"
             "    session they allowed (last line).\n"
-            f"{how_to_lift('pixi')}",
+            f"{how_to_lift('pixi', payload)}",
             file=sys.stderr,
         )
         return 2
@@ -131,11 +130,11 @@ def main() -> int:
         "  - to change the environment: lock and install it in a temporary checkout beside the main one\n"
         "    (skill, Environments); the main checkout's environment is installed only by the human, or by a\n"
         "    session they allowed (last line).\n"
-        f"{how_to_lift('pixi')}",
+        f"{how_to_lift('pixi', payload)}",
         file=sys.stderr,
     )
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run(main))

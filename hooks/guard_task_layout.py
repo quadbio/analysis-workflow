@@ -16,13 +16,12 @@ Stderr goes to the agent. Standard library only: it runs on whatever `python3` i
 from __future__ import annotations
 
 import ast
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from _repo import adopted, checkouts, how_to_lift, lifted
+from _repo import adopted, checkouts, how_to_lift, lifted, run
 
 PLUGIN = Path(__file__).parents[1]
 PACKAGE = PLUGIN / "src" / "analysis_workflow"
@@ -160,9 +159,8 @@ def check_changes(cwd: Path) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def main() -> int:
-    """Read the hook payload from stdin; return the exit code."""
-    payload = json.load(sys.stdin)
+def main(payload: dict) -> int:
+    """Check the call in the hook payload; return the exit code."""
     if payload.get("hook_event_name") == "Stop":
         if payload.get("stop_hook_active"):
             return 0
@@ -173,9 +171,12 @@ def main() -> int:
         return 0
     for why in problems:
         print(f"Off the task layout: {why}", file=sys.stderr)
-    print(f"See the analysis-workflow skill (Tasks) and its task template. {how_to_lift('layout')}", file=sys.stderr)
+    print(
+        f"See the analysis-workflow skill (Tasks) and its task template. {how_to_lift('layout', payload)}",
+        file=sys.stderr,
+    )
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run(main))

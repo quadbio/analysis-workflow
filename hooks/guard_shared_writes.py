@@ -14,11 +14,10 @@ Standard library only: it runs on whatever `python3` is on PATH.
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
-from _repo import adopted, checkouts, how_to_lift, lifted, shell_calls
+from _repo import adopted, checkouts, how_to_lift, lifted, run, shell_calls
 
 COMMANDS = frozenset({"cp", "mv", "rsync"})
 #: Options of `cp` and `mv` that name the destination directory, in place of the last operand. To `rsync`, `-t`
@@ -52,9 +51,8 @@ def into_shared_storage(target: str, cwd: Path, roots: tuple[Path, Path]) -> boo
     return False
 
 
-def main() -> int:
-    """Read the hook payload from stdin; return the exit code."""
-    payload = json.load(sys.stdin)
+def main(payload: dict) -> int:
+    """Check the call in the hook payload; return the exit code."""
     command = payload.get("tool_input", {}).get("command", "")
     if not any(name in command for name in COMMANDS):
         return 0
@@ -74,7 +72,7 @@ def main() -> int:
             "records which task wrote it, and only after the human approved the write:\n"
             "    with writes(dest):  # writes(dest, copy_of=src) when src is a shared store\n"
             "        shutil.copytree(src, dest)\n"
-            f"See the analysis-workflow skill (Tasks, Finish). {how_to_lift('shared-writes')}",
+            f"See the analysis-workflow skill (Tasks, Finish). {how_to_lift('shared-writes', payload)}",
             file=sys.stderr,
         )
         return 2
@@ -82,4 +80,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run(main))

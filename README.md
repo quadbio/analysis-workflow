@@ -44,6 +44,9 @@ the exception (the template's `CONVENTIONS.md`). Lifting `pixi` is no exception 
 main checkout's environment, which is otherwise yours alone: the record is the session's line in the plugin's data
 directory, and `grep -l pixi ~/.claude/plugins/data/analysis-workflow-*/exceptions/*` lists the sessions you allowed.
 
+The guards also work in Antigravity (`agy`), which can import Claude Code plugins. There they cannot be lifted, and
+the session-start rules and environment are not loaded.
+
 You work the same way, in `human_` task directories in the main checkout (the template's `CONVENTIONS.md`). A task that
 changes the environment locks, installs and tests it in a temporary checkout beside the main one; after its merge you
 pull and run `pixi install -e <env>` there for every environment it changed, or a session you allowed does. With no analysis repo yet, ask Claude to
