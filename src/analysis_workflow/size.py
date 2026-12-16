@@ -1,6 +1,7 @@
 """How much memory each part of an AnnData takes: the input to the size test for a write-back."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any, Literal
 
 import numpy as np
@@ -35,19 +36,25 @@ def _get_array_size(array: Any, unit: Unit = "bytes") -> float:
     return size_in_bytes / _DIVISORS[unit.lower()]
 
 
-def _safe_get_size(obj: Any, unit: Unit) -> float:
-    """Like :func:`_get_array_size`, but 0 for anything it cannot measure."""
-    if isinstance(obj, np.ndarray | pd.DataFrame) or issparse(obj):
-        return _get_array_size(obj, unit)
-    return 0.0
+def _get_mapping_size(mapping: Mapping, unit: Unit, path: str) -> float:
+    """Summed size of the values of ``mapping``, nested mappings included; warns about values it cannot measure."""
+    size = 0.0
+    for key, value in mapping.items():
+        if isinstance(value, Mapping):
+            size += _get_mapping_size(value, unit, f"{path}/{key}")
+        elif isinstance(value, np.ndarray | pd.DataFrame) or issparse(value):
+            size += _get_array_size(value, unit)
+        elif value is not None and not np.isscalar(value):
+            logger.warning("%s/%s is not measured: %s", path, key, type(value).__name__)
+    return size
 
 
 def analyze_anndata_size(adata: AnnData, unit: Unit = "GB", *, log_result: bool = True) -> dict[str, float]:
     """Memory footprint of each component of ``adata``.
 
     Covers ``X``, ``obs``, ``var``, ``obsm``, ``varm``, ``obsp``, ``varp``, ``layers``, ``uns``
-    and ``raw``. Dense, sparse and dataframe values are measured; anything else (dask arrays,
-    nested ``uns`` dicts) counts as 0.
+    and ``raw``. Dense, sparse and dataframe values are measured, at any depth of ``uns``; scalars
+    count as 0, and so does anything else (e.g. dask arrays), with a warning.
 
     Parameters
     ----------
@@ -68,7 +75,9 @@ def analyze_anndata_size(adata: AnnData, unit: Unit = "GB", *, log_result: bool 
         "var": _get_array_size(adata.var, unit),
     }
     for slot in ("obsm", "varm", "obsp", "varp", "layers", "uns"):
-        sizes[slot] = sum(_safe_get_size(value, unit) for value in getattr(adata, slot).values())
+        # anndata >= 0.13 lists X as the layer None
+        values = {key: value for key, value in getattr(adata, slot).items() if key is not None}
+        sizes[slot] = _get_mapping_size(values, unit, slot)
 
     raw = adata.raw
     sizes["raw"] = (
@@ -76,7 +85,7 @@ def analyze_anndata_size(adata: AnnData, unit: Unit = "GB", *, log_result: bool 
         if raw is None
         else (_get_array_size(raw.X, unit) if raw.X is not None else 0.0)
         + _get_array_size(raw.var, unit)
-        + sum(_safe_get_size(value, unit) for value in raw.varm.values())
+        + _get_mapping_size(raw.varm, unit, "raw/varm")
     )
 
     if log_result:

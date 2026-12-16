@@ -7,7 +7,7 @@ import pytest
 import scipy.sparse as sp
 
 from analysis_workflow import analyze_anndata_size
-from analysis_workflow.size import _get_array_size, _safe_get_size
+from analysis_workflow.size import _get_array_size
 
 
 @pytest.fixture
@@ -47,8 +47,22 @@ def test_invalid_unit_and_type():
         _get_array_size([1, 2, 3], "bytes")
 
 
-def test_unmeasurable_values_count_as_zero():
-    assert _safe_get_size({"key": "value"}, "bytes") == 0.0
+def test_nested_uns_is_measured(adata, caplog):
+    scores = np.zeros(1000)
+    adata.uns["markers"] = {"params": {"method": "wilcoxon", "reference": None}, "scores": {"a": scores}}
+    assert analyze_anndata_size(adata, unit="bytes", log_result=False)["uns"] == scores.nbytes
+    assert not caplog.records
+
+
+def test_unmeasurable_value_warns(adata, caplog):
+    adata.uns["markers"] = {"genes": ["A", "B"]}
+    assert analyze_anndata_size(adata, unit="bytes", log_result=False)["uns"] == 0.0
+    assert "uns/markers/genes is not measured: list" in caplog.text
+
+
+def test_x_is_not_counted_as_a_layer(adata):
+    del adata.layers["counts"]
+    assert analyze_anndata_size(adata, unit="bytes", log_result=False)["layers"] == 0.0
 
 
 def test_components(adata):
